@@ -1,5 +1,6 @@
 import { memoryEnabled } from "../memory/session-memory.js";
 import { BRAIN_SYSTEM_APPEND } from "../brain/mcp.js";
+import { sessionObscuraAppend } from "../obscura/session.js";
 import { sessionBrain, type SessionBrainParams } from "./session-brain.js";
 
 export interface SystemAppendParams extends SessionBrainParams {
@@ -19,6 +20,8 @@ export function buildSystemAppend(params: SystemAppendParams): string {
     );
   }
   if (sessionBrain(params)) parts.push(BRAIN_SYSTEM_APPEND);
+  const obscura = sessionObscuraAppend();
+  if (obscura) parts.push(obscura);
   if (params.systemAppend) parts.push(params.systemAppend);
   return parts.join("\n\n");
 }

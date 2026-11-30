@@ -29,6 +29,7 @@ import { driveStore } from "./google-drive/store.js";
 import { driveSync } from "./google-drive/sync.js";
 import { integrationStore } from "./integrations/store.js";
 import { startIntegrationKeepalive } from "./integrations/service.js";
+import { obscuraInstaller } from "./obscura/installer.js";
 import { closePool } from "./database.js";
 
 function migrateClaudeMdToAgentsMd(): void {
@@ -92,6 +93,8 @@ await ensureMemoryReady().catch((err) => {
 void brainInit().catch((err) => {
   console.error("[brain] Initialization failed:", err instanceof Error ? err.message : String(err));
 });
+obscuraInstaller.on("installed", () => executionManager.invalidateLlmSessions());
+void obscuraInstaller.ensureInstalled();
 let shuttingDown = false;
 
 async function drainQueue(_id: string, info: ExecutionInfo) {

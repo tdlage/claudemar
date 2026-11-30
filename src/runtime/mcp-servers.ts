@@ -6,6 +6,7 @@ import { createGoogleFilesMcpServer, hasGoogleFileTools } from "../google-drive/
 import { driveTargetOf } from "../google-drive/store.js";
 import { createEmailMcpServer, emailAccessFor } from "../email-mcp.js";
 import { integrationMcpServers } from "../integrations/mcp-proxy.js";
+import { obscuraMcpServer } from "../obscura/session.js";
 import { requesterOf } from "../requester.js";
 import { sessionBrain } from "./session-brain.js";
 import type { AgentSessionInit } from "./types.js";
@@ -18,6 +19,8 @@ export function collectSessionMcpServers(init: AgentSessionInit): Record<string,
   if (memoryServer) servers.memory = memoryServer;
   const brain = sessionBrain(init);
   if (brain) servers.brain = createBrainMcpServer(brain, `claudemar:${init.target.targetType}:${init.target.targetName}`);
+  const obscura = obscuraMcpServer();
+  if (obscura) servers.obscura = obscura;
   if (init.schedulerMode && init.target.targetType === "agent") servers.scheduler = createSchedulerMcpServer(init.target.targetName, requester);
   const driveTarget = driveTargetOf(init.target);
   if (driveTarget && hasGoogleFileTools(driveTarget)) servers.gdrive = createGoogleFilesMcpServer(driveTarget);

@@ -31,6 +31,7 @@ src/                   # Backend
   runtime/             # Runtime-agnostic session contract, base session, factory
   claude/              # Claude Agent SDK session/options/permissions/OAuth
   codex/               # Codex SDK session/options, local MCP host, ChatGPT device-auth
+  obscura/             # Headless browser: pinned release installer (data/tools) + per-session MCP stdio, PATH, stealth
   memory/              # Long-term memory (Qdrant + Voyage)
   processor.ts         # Message → execution orchestration
   queue.ts             # Command queue (persisted, per-target)

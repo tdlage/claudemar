@@ -1,6 +1,7 @@
 import type { McpServerConfig, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ModelReasoningEffort, SandboxMode, ThreadOptions } from "@openai/codex-sdk";
+import { prependObscuraToPath } from "../obscura/session.js";
 import { parseExtraEnv, type LlmProfile } from "../providers/llm.js";
 import type { Effort } from "../runtime/types.js";
 
@@ -26,6 +27,7 @@ export function stripCodexCredentials(baseEnv: NodeJS.ProcessEnv): Record<string
 export function buildCodexEnv(baseEnv: NodeJS.ProcessEnv, profile: LlmProfile, mcpToken?: string): Record<string, string> {
   const env = stripCodexCredentials(baseEnv);
   for (const [key, value] of parseExtraEnv(profile.extraEnv)) env[key] = value;
+  prependObscuraToPath(env);
   if (mcpToken) env[MCP_TOKEN_ENV] = mcpToken;
   return env;
 }

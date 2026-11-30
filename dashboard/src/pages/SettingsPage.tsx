@@ -5,6 +5,7 @@ import { OPEN_API_KEYS_EVENT } from "../components/layout/ApiKeysSetup";
 import { ClaudeAccountSection } from "../components/layout/ClaudeAccountSection";
 import { CodexAccountSection } from "../components/layout/CodexAccountSection";
 import { AutoEffortSection } from "../components/layout/AutoEffortSection";
+import { ObscuraSection } from "../components/layout/ObscuraSection";
 import { isAdmin } from "../hooks/useAuth";
 import { registerPasskey, getPasskeyCredentials, deletePasskey, isPasskeySupported } from "../lib/passkey";
 import type { RuntimeSettings, EmailProfileMasked, EmailAudience, LlmProfile, AgentRuntime, AutoEffortOffset } from "../lib/types";
@@ -463,6 +464,8 @@ export function SettingsPage() {
       </section>
 
       <AutoEffortSection value={settings.autoEffortOffset} saving={effortSaving} message={effortMsg} onChange={(value) => void handleAutoEffortChange(value)} />
+
+      <ObscuraSection />
 
       <section className="space-y-4">
         <h2 className="text-sm font-semibold text-text-primary border-b border-border pb-2">Chaves de API</h2>

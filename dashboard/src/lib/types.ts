@@ -437,6 +437,15 @@ export interface CodexAuthStatus {
   authError: { at: number; message: string } | null;
 }
 
+export interface ObscuraStatus {
+  state: "unsupported" | "missing" | "installing" | "ready" | "error";
+  version: string;
+  platform: string;
+  error: string | null;
+  nextRetryAt: number | null;
+  stealth: boolean;
+}
+
 export interface CodexLoginState {
   status: "idle" | "pending" | "done" | "error";
   url: string;

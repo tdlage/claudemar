@@ -17,6 +17,7 @@ export interface RuntimeSettings {
   llmProfiles: LlmProfile[];
   activeProfileId: string;
   autoEffortOffset: AutoEffortOffset;
+  obscuraStealth: boolean;
 }
 
 function defaults(): RuntimeSettings {
@@ -26,6 +27,7 @@ function defaults(): RuntimeSettings {
     llmProfiles: defaultLlmProfiles(),
     activeProfileId: DEFAULT_ACTIVE_PROFILE_ID,
     autoEffortOffset: 0,
+    obscuraStealth: false,
   };
 }
 
@@ -61,6 +63,7 @@ class SettingsManager {
     if (typeof raw.sesFrom === "string") this.data.sesFrom = raw.sesFrom;
     if (typeof raw.adminEmail === "string") this.data.adminEmail = raw.adminEmail;
     if (isAutoEffortOffset(raw.autoEffortOffset)) this.data.autoEffortOffset = raw.autoEffortOffset;
+    if (typeof raw.obscuraStealth === "boolean") this.data.obscuraStealth = raw.obscuraStealth;
 
     if (Array.isArray(raw.llmProfiles)) {
       const sanitized = sanitizeProfiles(raw.llmProfiles);
@@ -109,7 +112,12 @@ class SettingsManager {
       llmProfiles: this.data.llmProfiles.map((p) => ({ ...p })),
       activeProfileId: this.data.activeProfileId,
       autoEffortOffset: this.data.autoEffortOffset,
+      obscuraStealth: this.data.obscuraStealth,
     };
+  }
+
+  getObscuraStealth(): boolean {
+    return this.data.obscuraStealth;
   }
 
   getActiveProfile(): LlmProfile {
@@ -133,6 +141,7 @@ class SettingsManager {
     if (patch.autoEffortOffset !== undefined && isAutoEffortOffset(patch.autoEffortOffset)) {
       this.data.autoEffortOffset = patch.autoEffortOffset;
     }
+    if (typeof patch.obscuraStealth === "boolean") this.data.obscuraStealth = patch.obscuraStealth;
     if (patch.activeProfileId !== undefined) {
       this.data.activeProfileId = this.resolveActiveId(patch.activeProfileId);
     }

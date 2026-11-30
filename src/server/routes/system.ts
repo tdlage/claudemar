@@ -20,6 +20,7 @@ import { getLastAuthError, clearLastAuthError } from "../../claude/claude-auth-s
 import { cancelCodexLogin, codexLogout, getCodexAuthStatus, getCodexLoginState, startCodexDeviceLogin } from "../../codex/auth.js";
 import { clearLastCodexAuthError, getLastCodexAuthError } from "../../codex/codex-auth-state.js";
 import { fetchCodexUsage } from "../../codex/usage.js";
+import { obscuraInstaller } from "../../obscura/installer.js";
 
 const INSTALL_DIR = config.installDir;
 
@@ -324,6 +325,32 @@ systemRouter.post("/codex-logout", async (_req, res) => {
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Falha ao desconectar" });
   }
+});
+
+function obscuraStatus() {
+  return { ...obscuraInstaller.status(), stealth: settingsManager.getObscuraStealth() };
+}
+
+systemRouter.get("/obscura", (_req, res) => {
+  res.json(obscuraStatus());
+});
+
+systemRouter.post("/obscura/install", (_req, res) => {
+  void obscuraInstaller.ensureInstalled();
+  res.json(obscuraStatus());
+});
+
+systemRouter.put("/obscura", (req, res) => {
+  const { stealth } = req.body;
+  if (typeof stealth !== "boolean") {
+    res.status(400).json({ error: "stealth deve ser booleano" });
+    return;
+  }
+  if (stealth !== settingsManager.getObscuraStealth()) {
+    settingsManager.update({ obscuraStealth: stealth });
+    executionManager.invalidateLlmSessions();
+  }
+  res.json(obscuraStatus());
 });
 
 systemRouter.get("/changelog", (req, res) => {
