@@ -31,7 +31,7 @@ export function registerDriveFolderRoutes(router: Router, resolveTarget: DriveTa
   router.get("/:name/drive-folders", driveRoute(async (req: Request, res: Response) => {
     res.json({
       configured: driveOAuthConfigured(),
-      syncIntervalMinutes: config.googleDriveSyncIntervalMinutes,
+      pollSeconds: config.googleDrivePollSeconds,
       folders: targetFolderViews(req.ctx!, resolveTarget(req)),
     });
   }));

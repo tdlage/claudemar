@@ -315,7 +315,7 @@ export function DriveFolders({ target, onChanged }: DriveFoldersProps) {
       {connectOpen && state && (
         <ConnectDriveFolderModal
           target={target}
-          syncIntervalMinutes={state.syncIntervalMinutes}
+          pollSeconds={state.pollSeconds}
           onClose={() => setConnectOpen(false)}
           onChanged={refreshAll}
         />

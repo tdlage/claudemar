@@ -6,8 +6,9 @@ import type { OAuth2Client } from "google-auth-library";
 import { lookup as lookupMimeType } from "mime-types";
 import type { MirrorFile, MirrorFolder, TreeSkip } from "./mirror.js";
 
-const FOLDER_MIME = "application/vnd.google-apps.folder";
-const SHORTCUT_MIME = "application/vnd.google-apps.shortcut";
+export const FOLDER_MIME = "application/vnd.google-apps.folder";
+export const SHORTCUT_MIME = "application/vnd.google-apps.shortcut";
+const LIST_CONCURRENCY = 8;
 const NATIVE_PREFIX = "application/vnd.google-apps.";
 const METADATA_TIMEOUT_MS = 60_000;
 const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
@@ -80,6 +81,8 @@ export interface DriveTree {
 export interface DriveChange {
   fileId: string | null;
   parents: string[];
+  removed?: boolean;
+  file?: drive_v3.Schema$File | null;
 }
 
 export function changeAffects(index: Set<string>, change: DriveChange): boolean {
@@ -278,7 +281,7 @@ function describeFile(item: drive_v3.Schema$File, source: drive_v3.Schema$File):
   };
 }
 
-async function resolveItem(
+export async function resolveItem(
   drive: drive_v3.Drive,
   item: drive_v3.Schema$File,
   signal: AbortSignal | undefined,
@@ -310,9 +313,8 @@ export async function listFolderTree(
   const tree: DriveTree = { folders: [], files: [], skipped: [] };
   const visited = new Set([root.id]);
   const seen = new Set<string>();
-  const queue = [root.id];
-  while (queue.length > 0) {
-    const folderId = queue.shift()!;
+  const listFolder = async (folderId: string): Promise<string[]> => {
+    const subfolders: string[] = [];
     let pageToken: string | undefined;
     do {
       const { data } = await drive.files.list(
@@ -335,7 +337,7 @@ export async function listFolderTree(
           if (visited.has(item.id)) continue;
           visited.add(item.id);
           tree.folders.push({ id: item.id, parentId: folderId, name, createdTime: item.createdTime ?? null });
-          queue.push(item.id);
+          subfolders.push(item.id);
           continue;
         }
         if (seen.has(item.id)) continue;
@@ -346,7 +348,27 @@ export async function listFolderTree(
       }
       pageToken = data.nextPageToken ?? undefined;
     } while (pageToken);
+    return subfolders;
+  };
+
+  const queue = [root.id];
+  const running = new Set<Promise<void>>();
+  let failure: unknown = null;
+  while (queue.length > 0 || running.size > 0) {
+    while (failure === null && queue.length > 0 && running.size < LIST_CONCURRENCY) {
+      const task: Promise<void> = listFolder(queue.shift()!)
+        .then((subfolders) => {
+          queue.push(...subfolders);
+        }, (err) => {
+          failure ??= err;
+        })
+        .finally(() => running.delete(task));
+      running.add(task);
+    }
+    if (running.size === 0) break;
+    await Promise.race(running);
   }
+  if (failure !== null) throw failure;
   return tree;
 }
 
@@ -382,11 +404,13 @@ export async function listChanges(drive: drive_v3.Drive, startPageToken: string)
         includeRemoved: true,
         includeItemsFromAllDrives: true,
         supportsAllDrives: true,
-        fields: "nextPageToken,newStartPageToken,changes(fileId,removed,file(parents))",
+        fields: `nextPageToken,newStartPageToken,changes(fileId,removed,file(${ITEM_FIELDS},parents))`,
       },
       { timeout: METADATA_TIMEOUT_MS },
     );
-    for (const change of data.changes ?? []) changes.push({ fileId: change.fileId ?? null, parents: change.file?.parents ?? [] });
+    for (const change of data.changes ?? []) {
+      changes.push({ fileId: change.fileId ?? null, parents: change.file?.parents ?? [], removed: change.removed === true, file: change.file ?? null });
+    }
     if (data.newStartPageToken) return { changes, nextStartPageToken: data.newStartPageToken };
     if (!data.nextPageToken) throw new Error("Google Drive returned an incomplete change list");
     pageToken = data.nextPageToken;

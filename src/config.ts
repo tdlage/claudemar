@@ -111,7 +111,7 @@ export const config = Object.freeze({
   googleClientSecret: stringEnv("GOOGLE_CLIENT_SECRET", ""),
   googleDriveClientId: stringEnv("GOOGLE_DRIVE_CLIENT_ID", ""),
   googleDriveClientSecret: stringEnv("GOOGLE_DRIVE_CLIENT_SECRET", ""),
-  googleDriveSyncIntervalMinutes: numericEnv("GOOGLE_DRIVE_SYNC_INTERVAL_MINUTES", 10),
+  googleDrivePollSeconds: numericEnv("GOOGLE_DRIVE_POLL_SECONDS", 20),
   asanaClientId: stringEnv("ASANA_CLIENT_ID", ""),
   legalOperatorName: stringEnv("LEGAL_OPERATOR_NAME", ""),
   legalContactEmail: stringEnv("LEGAL_CONTACT_EMAIL", ""),

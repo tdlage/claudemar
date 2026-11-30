@@ -10,7 +10,7 @@ import type { DriveAccess, DriveAccount, DriveAccountsResponse, DriveBrowseFolde
 
 interface ConnectDriveFolderModalProps {
   target: DriveTargetRef;
-  syncIntervalMinutes: number;
+  pollSeconds: number;
   onClose: () => void;
   onChanged: () => void;
 }
@@ -40,7 +40,7 @@ function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
-export function ConnectDriveFolderModal({ target, syncIntervalMinutes, onClose, onChanged }: ConnectDriveFolderModalProps) {
+export function ConnectDriveFolderModal({ target, pollSeconds, onClose, onChanged }: ConnectDriveFolderModalProps) {
   const { addToast } = useToast();
   const [accountsState, setAccountsState] = useState<DriveAccountsResponse | null>(null);
   const [accountsError, setAccountsError] = useState<string | null>(null);
@@ -424,7 +424,7 @@ export function ConnectDriveFolderModal({ target, syncIntervalMinutes, onClose, 
 
                 <p className="text-xs text-text-muted">
                   Open the folder you want to share and connect it. Its files are copied into this {target.kind}'s inputs
-                  {syncIntervalMinutes > 0 ? `, refreshed every ${syncIntervalMinutes} min` : ", refreshed when you click Sync"}, and are visible
+                  {pollSeconds > 0 ? `, kept up to date within about ${pollSeconds} seconds of each change` : ", refreshed when you click Sync"}, and are visible
                   to everyone with access to this {target.kind}.
                 </p>
 

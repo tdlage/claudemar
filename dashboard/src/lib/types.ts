@@ -204,7 +204,7 @@ export interface DriveTargetRef {
 
 export interface DriveFoldersResponse {
   configured: boolean;
-  syncIntervalMinutes: number;
+  pollSeconds: number;
   folders: DriveFolderLink[];
 }
 

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, posix } from "node:path";
 import { truncateUtf8 } from "../byte-utils.js";
 
@@ -122,6 +122,10 @@ export interface MirrorResult {
 export class FatalSyncError extends Error {}
 
 export class MirrorAbortedError extends Error {}
+
+export class IncrementalNotApplicable extends Error {}
+
+export class LocalEditsPending extends Error {}
 
 const MAX_NAME_BYTES = 240;
 const MAX_EXTENSION_BYTES = 32;
@@ -466,6 +470,118 @@ export async function applyMirror(options: MirrorOptions): Promise<MirrorResult>
   } catch (err) {
     await rm(staging, { recursive: true, force: true });
     throw err;
+  }
+}
+
+function carried(file: PlannedFile, entry: ManifestEntry): ManifestEntry {
+  return toEntry(file, { size: entry.size, mtimeMs: entry.mtimeMs, ino: entry.ino ?? 0 }, entry.fingerprint);
+}
+
+async function occupied(path: string): Promise<"file" | "directory" | null> {
+  const info = await lstat(path).catch(() => null);
+  if (!info) return null;
+  return info.isDirectory() ? "directory" : "file";
+}
+
+// Aplica só o que mudou entre o último manifesto e o plano, direto na pasta (sem staging).
+// Arquivos não tocados são confiados ao manifesto; a verificação completa fica para o rebuild.
+export async function applyIncremental(options: MirrorOptions & { protectLocalEdits: boolean }): Promise<MirrorResult> {
+  const { root, plan, previous } = options;
+  if (!previous.baseline || (await occupied(root)) !== "directory") throw new IncrementalNotApplicable("No previous mirror to update");
+  const signature = planSignature(plan);
+  const previousById = new Map(previous.files.map((entry) => [entry.id, entry]));
+  const plannedIds = new Set(plan.files.map((file) => file.id));
+  const remembered = new Map(previous.skipped.filter((entry) => entry.cause === "download").map((entry) => [entry.id, entry]));
+  const files: ManifestEntry[] = [];
+  const skipped: SkippedEntry[] = [];
+  const moves: { file: PlannedFile; entry: ManifestEntry }[] = [];
+  const downloads: PlannedFile[] = [];
+  const removals = new Map<string, ManifestEntry>(previous.files.filter((entry) => !plannedIds.has(entry.id)).map((entry) => [entry.path, entry]));
+
+  for (const file of plan.files) {
+    const entry = previousById.get(file.id);
+    const memo = remembered.get(file.id);
+    if (entry && entry.fingerprint === file.fingerprint) {
+      if (entry.path === file.path) files.push(carried(file, entry));
+      else moves.push({ file, entry });
+    } else if (memo && memo.retryKey === retryKey(file) && (!entry || entry.path === file.path)) {
+      if (entry) files.push(carried(file, entry));
+      skipped.push({ ...memo, path: file.path });
+    } else {
+      downloads.push(file);
+      if (entry && entry.path !== file.path) removals.set(entry.path, entry);
+    }
+  }
+
+  const touched = [...moves.map((move) => move.entry), ...removals.values(), ...downloads.flatMap((file) => previousById.get(file.id) ?? [])];
+  if (options.protectLocalEdits) {
+    for (const entry of touched) {
+      if (!(await intact(root, entry))) throw new LocalEditsPending(`${entry.path} changed locally`);
+    }
+  }
+  const vacated = new Set(touched.map((entry) => entry.path));
+  for (const target of [...moves.map((move) => move.file.path), ...downloads.map((file) => file.path)]) {
+    const kind = await occupied(join(root, target));
+    if (kind === "directory") throw new IncrementalNotApplicable(`${target} is a directory`);
+    if (kind === "file" && !vacated.has(target) && options.protectLocalEdits) throw new LocalEditsPending(`${target} exists locally`);
+  }
+
+  if (moves.length === 0 && downloads.length === 0 && removals.size === 0 && previous.signature === signature) {
+    return { files: files.sort(byPath), skipped: skipped.sort(byPath), totalBytes: files.reduce((sum, entry) => sum + entry.size, 0), changed: false, signature };
+  }
+
+  await removeLeftovers(options.workDir, options.key);
+  const incoming = new Map<string, string>();
+  try {
+    await forEachLimit(downloads, options.concurrency, async (file) => {
+      throwIfAborted(options.signal);
+      const temp = join(options.workDir, `.staging-${options.key}-${randomBytes(6).toString("hex")}`);
+      try {
+        await options.download(file, temp);
+        incoming.set(file.id, temp);
+      } catch (err) {
+        await rm(temp, { force: true });
+        if (err instanceof FatalSyncError || options.signal?.aborted) throw err;
+        const stale = previousById.get(file.id);
+        const keep = stale && stale.path === file.path && !removals.has(stale.path);
+        if (keep) files.push(carried(file, stale));
+        skipped.push({ id: file.id, path: file.path, reason: errorMessage(err), cause: "download", retryKey: retryKey(file), ...(keep ? { keptPrevious: true } : {}) });
+      }
+    });
+    throwIfAborted(options.signal);
+    if (options.canCommit && !options.canCommit()) throw new MirrorAbortedError("Folder was disconnected during the sync");
+    if (options.beforeCommit) await options.beforeCommit();
+
+    const parked = await Promise.all(moves.map(async (move) => {
+      const temp = join(options.workDir, `.staging-${options.key}-${randomBytes(6).toString("hex")}`);
+      await rename(join(root, move.entry.path), temp);
+      return { ...move, temp };
+    }));
+    for (const entry of removals.values()) await rm(join(root, entry.path), { force: true });
+    for (const directory of plan.directories) await mkdir(join(root, directory), { recursive: true });
+    const placed: ManifestEntry[] = [];
+    for (const move of parked) {
+      await mkdir(dirname(join(root, move.file.path)), { recursive: true });
+      await rename(move.temp, join(root, move.file.path));
+      placed.push(toEntry(move.file, await stat(join(root, move.file.path)), move.entry.fingerprint));
+    }
+    for (const file of downloads) {
+      const temp = incoming.get(file.id);
+      if (!temp) continue;
+      await mkdir(dirname(join(root, file.path)), { recursive: true });
+      await rename(temp, join(root, file.path));
+      placed.push(toEntry(file, await stat(join(root, file.path))));
+    }
+    if (options.fileMode) await applyModes(root, placed, options.fileMode);
+    const keptDirectories = new Set(plan.directories);
+    const staleDirectories = (previous.folders ?? []).map((folder) => folder.path).filter((path) => !keptDirectories.has(path)).sort((a, b) => b.length - a.length);
+    for (const directory of staleDirectories) await rmdir(join(root, directory)).catch(() => {});
+    files.push(...placed);
+    files.sort(byPath);
+    skipped.sort(byPath);
+    return { files, skipped, totalBytes: files.reduce((sum, entry) => sum + entry.size, 0), changed: true, signature };
+  } finally {
+    await removeLeftovers(options.workDir, options.key);
   }
 }
 
