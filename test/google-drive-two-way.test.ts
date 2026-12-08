@@ -3,7 +3,7 @@ import { after, beforeEach, test } from "node:test";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { FatalSyncError, applyMirror, planMirror, scanLocalTree, type LocalTree, type Manifest, type MirrorFile, type MirrorFolder } from "../src/google-drive/mirror.js";
+import { FatalSyncError, applyIncremental, applyMirror, planMirror, scanLocalTree, type LocalTree, type Manifest, type MirrorFile, type MirrorFolder } from "../src/google-drive/mirror.js";
 import { syncExclusionReason, type DriveTree, type DriveWriter, type RemoteFile } from "../src/google-drive/drive-api.js";
 import { detectLocalChanges, hasLocalChanges, isMassDeletion, pushLocalChanges, salvageAfterSwap } from "../src/google-drive/two-way.js";
 
@@ -121,6 +121,27 @@ async function local(): Promise<LocalTree> {
   return tree;
 }
 
+async function restore(state: { manifest: Manifest; tree: DriveTree }, contents: Record<string, string>): Promise<string[]> {
+  const downloads: string[] = [];
+  const plan = planMirror("root", state.tree.folders, state.tree.files);
+  const result = await applyIncremental({
+    root,
+    workDir,
+    key: "link",
+    plan,
+    previous: state.manifest,
+    concurrency: 2,
+    protectLocalEdits: true,
+    fileMode: (entry) => (entry.readOnly ? 0o444 : 0o644),
+    download: async (file, destination) => {
+      downloads.push(file.id);
+      await writeFile(destination, contents[file.id]);
+    },
+  });
+  state.manifest = { files: result.files, skipped: [], folders: plan.folders, signature: result.signature, baseline: true };
+  return downloads;
+}
+
 function context(state: { manifest: Manifest; tree: DriveTree }, writer: MemoryDrive) {
   for (const file of state.tree.files) writer.names.set(file.id, file.name);
   return { root, rootFolderId: "root", tree: state.tree, manifest: state.manifest, writer, unsyncedDir, unsyncedLabel: "output/google-drive-unsynced/Folder", now: new Date("2026-10-21T09:30:00Z") };
@@ -212,9 +233,46 @@ test("conflicting edits keep both versions and remote deletions are respected", 
   assert.deepEqual(writer.operations, ["createFile a (conflict copy 2026-10-21 09.30).txt in root"]);
   assert.deepEqual((await readdir(root)).sort(), ["a (conflict copy 2026-10-21 09.30).txt"]);
   assert.equal(writer.contents.get("new-1"), "alpha edited by agent");
-  assert.equal(state.manifest.files.find((e) => e.id === "a")!.fingerprint, `md5:${md5("alpha")}`);
+  assert.deepEqual(state.manifest.files.map((e) => e.id), ["new-1"]);
   assert.deepEqual(notes.map((n) => n.path).sort(), ["a.txt", "d.txt"]);
   assert.match(notes.find((n) => n.path === "d.txt")!.reason, /changed in Google Drive since the last sync, so it was kept/);
+
+  const downloads = await restore(state, { a: "alpha edited in drive", d: "delta changed" });
+  assert.deepEqual(downloads.sort(), ["a", "d"]);
+  assert.equal(await readFile(join(root, "a.txt"), "utf-8"), "alpha edited in drive");
+  assert.equal(await readFile(join(root, "d.txt"), "utf-8"), "delta changed");
+  assert.equal(hasLocalChanges(detectLocalChanges(state.manifest, await local(), Date.now() + 1_000)), false);
+});
+
+test("an edit moved aside is restored from Drive and never becomes a deletion there", async () => {
+  const doc = remoteFile("doc", "Plan", "# plan", "root", { extension: ".md", exportMimeType: "text/markdown", fingerprint: "export:text/markdown:1", size: null });
+  const state = await mirror([{ id: "kept", parentId: "root", name: "Kept", createdTime: null }], [doc, remoteFile("a", "a.txt", "alpha"), remoteFile("k", "k.txt", "kept", "kept")], { doc: "# plan", a: "alpha", k: "kept" });
+  await rm(join(root, "Plan.md"));
+  await writeFile(join(root, "Plan.md"), "# plan rewritten by the agent");
+  await writeFile(join(root, "a.txt"), "alpha v2");
+  await rm(join(root, "Kept"), { recursive: true });
+  state.tree.files.push(remoteFile("k2", "k2.txt", "added in drive", "kept"));
+
+  const writer = new MemoryDrive();
+  writer.failures.set("updateContent a", fileLevelError("insufficientFilePermissions"));
+  const notes = await pushLocalChanges(context(state, writer), detectLocalChanges(state.manifest, await local(), Date.now() + 1_000));
+  assert.equal(notes.length, 3);
+  assert.deepEqual(writer.operations, ["trash k", "updateContent a"]);
+  assert.deepEqual(state.manifest.files.map((e) => e.id).sort(), []);
+  assert.deepEqual(state.manifest.folders, []);
+  assert.equal(await readFile(join(unsyncedDir, "Plan.md"), "utf-8"), "# plan rewritten by the agent");
+  assert.equal(await readFile(join(unsyncedDir, "a.txt"), "utf-8"), "alpha v2");
+
+  await restore(state, { doc: "# plan", a: "alpha", k2: "added in drive" });
+  assert.equal(await readFile(join(root, "Plan.md"), "utf-8"), "# plan");
+  assert.equal(await readFile(join(root, "a.txt"), "utf-8"), "alpha");
+  assert.deepEqual(await readdir(join(root, "Kept")), ["k2.txt"]);
+
+  const second = new MemoryDrive();
+  const again = detectLocalChanges(state.manifest, await local(), Date.now() + 1_000);
+  assert.equal(hasLocalChanges(again), false);
+  await pushLocalChanges(context(state, second), again);
+  assert.deepEqual(second.operations, []);
 });
 
 test("edits to converted Google files and uploads that fail are moved aside, fatal errors keep progress", async () => {

@@ -67,6 +67,7 @@ export interface AgentSessionInit {
   schedulerMode?: boolean;
   extraMcpServers?: Record<string, McpServerConfig>;
   skills?: string[];
+  plugins?: string[];
   stderr?: (data: string) => void;
   permissionTimeoutMs?: number;
   inactivityTimeoutMs?: number;

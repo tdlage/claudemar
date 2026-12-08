@@ -108,13 +108,17 @@ export function AgentDetailPage() {
     loadInputs();
   }, [loadAgent, loadSession, loadOutputs, loadInputs]);
 
-  const skillCount = agent?.skillCount;
-  useEffect(() => {
-    if (!name || skillCount === undefined) return;
+  const loadSkills = useCallback(() => {
+    if (!name) return;
     api.get<{ skills: AgentSkill[] }>(`/agents/${name}/skills`)
       .then((data) => setSkills(data.skills.filter((skill) => skill.invocation !== "model")))
       .catch(() => {});
-  }, [name, skillCount]);
+  }, [name]);
+
+  const skillCount = agent?.skillCount;
+  useEffect(() => {
+    if (skillCount !== undefined) loadSkills();
+  }, [skillCount, loadSkills]);
 
   const activeSkill = skills.some((skill) => skill.name === selectedSkill) ? selectedSkill : "";
 
@@ -394,7 +398,18 @@ export function AgentDetailPage() {
       )}
 
       {tab === "skills" && (
-        <AgentSkills agentName={agent.name} onChanged={loadAgent} />
+        <AgentSkills
+          agentName={agent.name}
+          onChanged={() => {
+            loadAgent();
+            loadSkills();
+          }}
+          onCreationStarted={(executionId) => {
+            setExecId(executionId);
+            loadSession();
+            setTab("terminal");
+          }}
+        />
       )}
 
       {tab === "integrations" && (

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { brainKeys, clearSeen, getRedis, markSeen } from "./redis.js";
+import { brainKeys, clearSeen, getRedis, isSeen, markSeen } from "./redis.js";
 import type { BrainScope } from "./scope.js";
 import { sha256Hex } from "./text.js";
 import type { CanonicalEvent } from "./types.js";
@@ -24,8 +24,17 @@ export const canonicalEventSchema = z.object({
 
 const EVENTS_MAXLEN = 100_000;
 
+function eventHash(event: CanonicalEvent): string {
+  return sha256Hex(`${event.channel}:${event.external_id}`);
+}
+
+/** Para pular trabalho caro (ex.: transcrição) antes de emitir algo que já entrou no brain. */
+export async function isCanonicalEventSeen(scope: BrainScope, event: CanonicalEvent): Promise<boolean> {
+  return isSeen(scope, eventHash(event));
+}
+
 export async function emitCanonicalEvent(scope: BrainScope, event: CanonicalEvent): Promise<"emitted" | "duplicate"> {
-  const hash = sha256Hex(`${event.channel}:${event.external_id}`);
+  const hash = eventHash(event);
   const fresh = await markSeen(scope, hash);
   if (!fresh) return "duplicate";
   try {

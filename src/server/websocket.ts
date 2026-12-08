@@ -345,7 +345,7 @@ export function setupWebSocket(io: SocketServer): void {
     io.to("executions").emit("ci:workflow_run", data);
   });
 
-  const ownerEvents: BrainOwnerEventName[] = ["activity", "google", "slack", "backfill"];
+  const ownerEvents: BrainOwnerEventName[] = ["activity", "google", "slack", "backfill", "whatsapp"];
   for (const name of ownerEvents) {
     brainEvents.on(name, (event: BrainOwnerEvent) => {
       io.to(`brain:${event.owner}`).emit(`brain:${name}`, event.data);

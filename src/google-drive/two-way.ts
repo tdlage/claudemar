@@ -183,6 +183,13 @@ export async function pushLocalChanges(ctx: PushContext, changes: LocalChanges):
     syncManifest();
   };
 
+  // O item continua no Drive mas a cópia local saiu do lugar: fora do manifesto, a próxima etapa baixa
+  // o arquivo de novo em vez de enxergar uma exclusão local e apagá-lo no Drive.
+  const restoreFromDrive = (id: string) => {
+    entries.delete(id);
+    syncManifest();
+  };
+
   const saveAside = async (path: string, reason: string, id?: string) => {
     const target = join(ctx.unsyncedDir, parentPath(path));
     await mkdir(target, { recursive: true });
@@ -217,6 +224,7 @@ export async function pushLocalChanges(ctx: PushContext, changes: LocalChanges):
       continue;
     }
     if (current.fingerprint !== entry.fingerprint) {
+      restoreFromDrive(entry.id);
       note(entry.path, "Deleted here but changed in Google Drive since the last sync, so it was kept.", entry.id);
       continue;
     }
@@ -246,13 +254,17 @@ export async function pushLocalChanges(ctx: PushContext, changes: LocalChanges):
     const current = remote.get(entry.id);
     if (entry.readOnly) {
       await saveAside(entry.path, "Copies of Google Docs, Sheets, Slides, Drawings and shortcuts are read-only (edit Google Docs, Sheets and Slides with the gdrive tools), so this edit was not uploaded.", entry.id);
+      restoreFromDrive(entry.id);
       continue;
     }
     if (current && current.fingerprint === entry.fingerprint) {
       await run(async () => {
         const updated = await ctx.writer.updateContent(entry.id, join(ctx.root, entry.path));
         remember(entry.path, updated, current.parentId, local);
-      }, (message) => saveAside(entry.path, `Could not upload the new version: ${message}.`, entry.id));
+      }, async (message) => {
+        await saveAside(entry.path, `Could not upload the new version: ${message}.`, entry.id);
+        restoreFromDrive(entry.id);
+      });
       continue;
     }
     if (current) {
@@ -261,6 +273,7 @@ export async function pushLocalChanges(ctx: PushContext, changes: LocalChanges):
       const copyPath = posix.join(parentPath(entry.path), copyName);
       await run(async () => {
         await rename(join(ctx.root, entry.path), join(ctx.root, copyPath));
+        restoreFromDrive(entry.id);
         await uploadNew(copyPath, copyName, local);
         note(entry.path, `Changed both here and in Google Drive: this version was uploaded as "${copyName}".`, entry.id);
       }, (message) => saveAside(copyPath, `Changed both here and in Google Drive and the local version could not be uploaded: ${message}.`));
@@ -291,6 +304,7 @@ export async function pushLocalChanges(ctx: PushContext, changes: LocalChanges):
   for (const folder of changes.deletedDirectories) {
     const hasChildren = ctx.tree.files.some((file) => file.parentId === folder.id) || ctx.tree.folders.some((child) => child.parentId === folder.id);
     if (hasChildren) {
+      ctx.manifest.folders = (ctx.manifest.folders ?? []).filter((existing) => existing.id !== folder.id);
       note(folder.path, "Deleted here but it still has files in Google Drive, so the folder was kept.", folder.id);
       continue;
     }

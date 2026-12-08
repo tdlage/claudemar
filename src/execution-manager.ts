@@ -94,6 +94,8 @@ export interface StartExecutionOpts {
   permissionMode?: PermissionMode;
   schedulerMode?: boolean;
   skills?: string[];
+  // Plugins locais do Claude Code, carregados só quando a sessão é criada.
+  plugins?: string[];
   extraMcpServers?: Record<string, McpServerConfig>;
   // Continuações internas de um trabalho já em curso (retry de resume, resposta de pergunta)
   // podem iniciar mesmo com o dreno de restart ativo — são a mesma execução lógica.
@@ -200,6 +202,14 @@ export class ExecutionManager extends EventEmitter {
 
   isSessionActive(targetType: string, targetName: string, username?: string): boolean {
     return this.sessions.has(this.userTargetKey(targetType, targetName, username));
+  }
+
+  isSessionBusy(targetType: string, targetName: string, username?: string): boolean {
+    const key = this.userTargetKey(targetType, targetName, username);
+    for (const entry of this.active.values()) {
+      if (entry.sessionKey === key) return true;
+    }
+    return false;
   }
 
   clearSessionId(targetType: string, targetName: string, username: string): void {
@@ -391,6 +401,7 @@ export class ExecutionManager extends EventEmitter {
       subagents: this.buildSubagents(opts, profile),
       extraMcpServers: opts.extraMcpServers,
       skills: opts.skills,
+      plugins: opts.plugins,
       schedulerMode: opts.schedulerMode,
       permissionTimeoutMs: config.permissionTimeoutMs,
       inactivityTimeoutMs: config.sessionInactivityTimeoutMs,

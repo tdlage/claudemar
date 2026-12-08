@@ -49,9 +49,12 @@ import {
   handleWebhook,
   listWhatsappChats,
   startWhatsappBridge,
+  startWhatsappRecovery,
   verifyWebhookSignature,
+  whatsappBridgeImage,
   whatsappDeviceOf,
   whatsappQr,
+  whatsappRecovery,
   whatsappStatus,
   whatsappWebhookOwner,
 } from "../../brain/connectors/whatsapp.js";
@@ -1185,7 +1188,16 @@ brainRouter.get(
       ...(await whatsappStatus(scope)),
       webhookConfigured: Boolean(config.brainWhatsappWebhookSecret),
       selected: brainSettings(scope).get().whatsapp.chats.length,
+      recovery: whatsappRecovery(scope),
     });
+  }),
+);
+
+brainRouter.get(
+  "/whatsapp/bridge",
+  requireAdmin,
+  asyncHandler(async (_req, res) => {
+    res.json(await whatsappBridgeImage());
   }),
 );
 
@@ -1211,6 +1223,18 @@ brainRouter.get(
       return;
     }
     res.json(qr);
+  }),
+);
+
+brainRouter.post(
+  "/whatsapp/recover",
+  asyncHandler(async (req, res) => {
+    const started = startWhatsappRecovery(brain(res), Date.parse(String(req.body?.from ?? "")), Date.parse(String(req.body?.to ?? "")));
+    if (!started.ok) {
+      res.status(started.status).json({ error: started.error });
+      return;
+    }
+    res.status(202).json(started.recovery);
   }),
 );
 

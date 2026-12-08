@@ -42,9 +42,11 @@ services:
     command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
 
   whatsapp-bridge:
-    image: aldinokemal2104/go-whatsapp-web-multidevice:latest
+    image: aldinokemal2104/go-whatsapp-web-multidevice:v9.12.0
     container_name: claudemar-whatsapp
     restart: unless-stopped
+    # O WhatsApp passa a recusar versões antigas do cliente ("Client outdated (405)" no log): suba esta tag
+    # e use "Atualizar container" no Second Brain → WhatsApp.
     # Bridge não-oficial (whatsmeow) — usar SEMPRE número secundário (risco de ban).
     # Defina WHATSAPP_BRIDGE_AUTH (usuario:senha) no .env: sem isso a API REST do bridge
     # fica sem autenticação para quem alcançar a porta 3010 no host.

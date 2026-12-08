@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Github, Library, Loader2, Pencil, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Folder, FolderPlus, Github, Library, Loader2, Pencil, PenLine, Plus, Sparkles, Trash2, Upload } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { api, ApiError } from "../../lib/api";
@@ -9,12 +9,22 @@ import { Button } from "../shared/Button";
 import { Badge } from "../shared/Badge";
 import { Modal } from "../shared/Modal";
 import { useToast } from "../shared/Toast";
-import type { AgentSkill, AgentSkillDetail, LibrarySkill, SkillCandidate, SkillInvocation } from "../../lib/types";
+import { useCachedState } from "../../hooks/useCachedState";
+import { CreateSkillModal } from "./CreateSkillModal";
+import type { AgentSkill, AgentSkillDetail, LibrarySkill, SkillCandidate, SkillGroup, SkillInvocation } from "../../lib/types";
 
 interface AgentSkillsProps {
   agentName: string;
   onChanged: () => void;
+  onCreationStarted: (executionId: string) => void;
 }
+
+interface SkillsOverview {
+  skills: AgentSkill[];
+  groups: SkillGroup[];
+}
+
+type GroupDialog = { mode: "create" } | { mode: "rename"; group: SkillGroup };
 
 const INVOCATIONS: { value: SkillInvocation; label: string; help: string }[] = [
   { value: "auto", label: "Automática e manual", help: "O agente usa sozinho quando o pedido combina com a descrição, e você também pode escolher a skill na conversa." },
@@ -29,7 +39,9 @@ const INVOCATION_BADGE: Record<SkillInvocation, { label: string; variant: "defau
 };
 
 const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_NAME_LENGTH = 64;
 const MAX_LISTING = 1536;
+const MAX_GROUP_NAME_LENGTH = 60;
 
 type InstallMode = "upload" | "github" | "library" | "create";
 
@@ -37,6 +49,10 @@ const fieldClass = "w-full bg-surface border border-border rounded-md px-3 py-2 
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
+}
+
+function validSkillName(name: string): boolean {
+  return name.length <= MAX_NAME_LENGTH && NAME_PATTERN.test(name);
 }
 
 function conflictsOf(err: unknown): string[] | null {
@@ -116,6 +132,7 @@ function TriggerEditor({ value, onChange }: { value: TriggerFields; onChange: (n
 function EditSkillModal({ agentName, name, onClose, onSaved }: { agentName: string; name: string; onClose: () => void; onSaved: () => void }) {
   const { addToast } = useToast();
   const [detail, setDetail] = useState<AgentSkillDetail | null>(null);
+  const [skillName, setSkillName] = useState(name);
   const [trigger, setTrigger] = useState<TriggerFields>({ description: "", whenToUse: "", invocation: "auto" });
   const [instructions, setInstructions] = useState("");
   const [saving, setSaving] = useState(false);
@@ -134,8 +151,8 @@ function EditSkillModal({ agentName, name, onClose, onSaved }: { agentName: stri
   const save = async () => {
     setSaving(true);
     try {
-      await api.put(`/agents/${agentName}/skills/${name}`, { ...trigger, instructions });
-      addToast("success", `Skill "${name}" atualizada`);
+      await api.put(`/agents/${agentName}/skills/${name}`, { ...trigger, instructions, name: skillName });
+      addToast("success", skillName === name ? `Skill "${name}" atualizada` : `Skill "${name}" renomeada para "${skillName}"`);
       onSaved();
       onClose();
     } catch (err) {
@@ -151,6 +168,13 @@ function EditSkillModal({ agentName, name, onClose, onSaved }: { agentName: stri
       {!detail && !error && <div role="status" className="flex items-center gap-2 text-sm text-text-muted"><Loader2 size={14} className="animate-spin" /> Carregando…</div>}
       {detail && (
         <div className="space-y-4">
+          <label className="block space-y-1">
+            <span className="text-xs text-text-secondary">Nome</span>
+            <input value={skillName} onChange={(e) => setSkillName(e.target.value.toLowerCase().trim())} className={`${fieldClass} font-mono`} />
+            <span className={`text-[11px] ${validSkillName(skillName) ? "text-text-muted" : "text-red-400"}`}>
+              Letras minúsculas, números e hífens, com até {MAX_NAME_LENGTH} caracteres. Mudar o nome muda o comando /{skillName || "nome"} na conversa.
+            </span>
+          </label>
           <TriggerEditor value={trigger} onChange={setTrigger} />
           <label className="block space-y-1">
             <span className="text-xs text-text-secondary">Instruções (corpo do SKILL.md, em Markdown)</span>
@@ -166,7 +190,7 @@ function EditSkillModal({ agentName, name, onClose, onSaved }: { agentName: stri
           )}
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" disabled={saving} onClick={onClose}>Cancelar</Button>
-            <Button size="sm" disabled={saving || !trigger.description.trim()} onClick={() => void save()}>{saving ? "Salvando…" : "Salvar"}</Button>
+            <Button size="sm" disabled={saving || !trigger.description.trim() || !validSkillName(skillName)} onClick={() => void save()}>{saving ? "Salvando…" : "Salvar"}</Button>
           </div>
         </div>
       )}
@@ -174,7 +198,7 @@ function EditSkillModal({ agentName, name, onClose, onSaved }: { agentName: stri
   );
 }
 
-function InstallSkillModal({ agentName, onClose, onInstalled }: { agentName: string; onClose: () => void; onInstalled: (names: string[]) => void }) {
+function InstallSkillModal({ agentName, onClose, onInstalled }: { agentName: string; onClose: () => void; onInstalled: (names: string[], group: string | null) => void }) {
   const { addToast } = useToast();
   const [mode, setMode] = useState<InstallMode>("upload");
   const [busy, setBusy] = useState(false);
@@ -195,11 +219,11 @@ function InstallSkillModal({ agentName, onClose, onInstalled }: { agentName: str
       .catch((err) => addToast("error", errorMessage(err, "Falha ao carregar a biblioteca")));
   }, [mode, library, agentName, addToast]);
 
-  const run = async (task: () => Promise<string[] | null>) => {
+  const run = async (task: () => Promise<string[] | null>, group: () => string | null = () => null) => {
     setBusy(true);
     try {
       const installed = await task();
-      if (installed && installed.length > 0) onInstalled(installed);
+      if (installed && installed.length > 0) onInstalled(installed, group());
     } catch (err) {
       addToast("error", errorMessage(err, "Falha ao instalar"));
     } finally {
@@ -207,11 +231,15 @@ function InstallSkillModal({ agentName, onClose, onInstalled }: { agentName: str
     }
   };
 
-  const uploadFile = () => run(async () => {
-    if (!file) return null;
-    const result = await withReplace((replace) => api.upload<{ installed: string[] }>(`/agents/${agentName}/skills-import/upload${replace ? "?replace=1" : ""}`, file));
-    return result?.installed ?? null;
-  });
+  const uploadFile = () => {
+    let group: string | null = null;
+    return run(async () => {
+      if (!file) return null;
+      const result = await withReplace((replace) => api.upload<{ installed: string[]; group: string | null }>(`/agents/${agentName}/skills-import/upload${replace ? "?replace=1" : ""}`, file));
+      group = result?.group ?? null;
+      return result?.installed ?? null;
+    }, () => group);
+  };
 
   const importGithub = () => run(async () => {
     const names = candidates ? selected : undefined;
@@ -239,9 +267,9 @@ function InstallSkillModal({ agentName, onClose, onInstalled }: { agentName: str
     { key: "upload", label: "Arquivo", icon: Upload },
     { key: "github", label: "GitHub", icon: Github },
     { key: "library", label: "Servidor", icon: Library },
-    { key: "create", label: "Criar", icon: Sparkles },
+    { key: "create", label: "Manual", icon: PenLine },
   ];
-  const nameValid = NAME_PATTERN.test(name.trim()) && name.trim().length <= 64;
+  const nameValid = validSkillName(name.trim());
 
   return (
     <Modal open onClose={onClose} title="Instalar skill" size="lg" dismissible={!busy}>
@@ -265,7 +293,7 @@ function InstallSkillModal({ agentName, onClose, onInstalled }: { agentName: str
           <div className="space-y-3">
             <p className="text-xs text-text-muted">
               Envie um <strong>.zip</strong> ou <strong>.skill</strong> com uma ou mais pastas contendo <span className="font-mono">SKILL.md</span>, ou só o arquivo <span className="font-mono">SKILL.md</span>.
-              Scripts e arquivos de apoio da pasta vão junto. Limite de 50 MB.
+              Scripts e arquivos de apoio da pasta vão junto. Um grupo baixado de outro agente é recriado aqui com as skills dele. Limite de 50 MB.
             </p>
             <input ref={fileInput} type="file" accept=".zip,.skill,.md" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             <div className="flex items-center gap-2">
@@ -374,19 +402,117 @@ function InstallSkillModal({ agentName, onClose, onInstalled }: { agentName: str
   );
 }
 
-export function AgentSkills({ agentName, onChanged }: AgentSkillsProps) {
+function GroupNameModal({ agentName, dialog, onClose, onSaved }: { agentName: string; dialog: GroupDialog; onClose: () => void; onSaved: () => void }) {
   const { addToast } = useToast();
-  const [skills, setSkills] = useState<AgentSkill[] | null>(null);
+  const [name, setName] = useState(dialog.mode === "rename" ? dialog.group.name : "");
+  const [saving, setSaving] = useState(false);
+  const trimmed = name.trim();
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      if (dialog.mode === "rename") await api.put(`/agents/${agentName}/skill-groups/${dialog.group.id}`, { name: trimmed });
+      else await api.post(`/agents/${agentName}/skill-groups`, { name: trimmed });
+      onSaved();
+      onClose();
+    } catch (err) {
+      addToast("error", errorMessage(err, "Falha ao salvar o grupo"));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title={dialog.mode === "rename" ? "Renomear grupo" : "Novo grupo"} dismissible={!saving}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (trimmed && !saving) void save();
+        }}
+      >
+        <label className="block space-y-1">
+          <span className="text-xs text-text-secondary">Nome do grupo</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={MAX_GROUP_NAME_LENGTH} autoFocus placeholder="Marketing" className={fieldClass} />
+          <span className="text-[11px] text-text-muted">Grupos só organizam a lista. Eles não mudam como o agente usa as skills.</span>
+        </label>
+        <div className="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={onClose}>Cancelar</Button>
+          <Button type="submit" size="sm" disabled={saving || !trimmed}>{saving ? "Salvando…" : "Salvar"}</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+interface SkillCardProps {
+  skill: AgentSkill;
+  groups: SkillGroup[];
+  onMove: (groupId: string | null) => void;
+  onDownload: () => void;
+  onEdit: () => void;
+  onRemove: () => void;
+}
+
+function SkillCard({ skill, groups, onMove, onDownload, onEdit, onRemove }: SkillCardProps) {
+  return (
+    <Card className="px-4 py-3 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Sparkles size={14} className="text-text-muted shrink-0" />
+        <span className="text-sm font-medium font-mono truncate">{skill.name}</span>
+        <Badge variant={INVOCATION_BADGE[skill.invocation].variant}>{INVOCATION_BADGE[skill.invocation].label}</Badge>
+        <div className="ml-auto flex items-center gap-1 shrink-0">
+          {groups.length > 0 && (
+            <select
+              aria-label={`Grupo de ${skill.name}`}
+              title="Mover para outro grupo"
+              value={skill.groupId ?? ""}
+              onChange={(e) => onMove(e.target.value || null)}
+              className="max-w-40 text-xs bg-surface border border-border rounded-md px-1.5 py-1 text-text-secondary focus:outline-none focus:border-accent"
+            >
+              <option value="">Sem grupo</option>
+              {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </select>
+          )}
+          <button type="button" onClick={onDownload} className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-accent transition-colors cursor-pointer" title="Baixar para enviar a outra pessoa" aria-label={`Baixar ${skill.name}`}>
+            <Download size={14} />
+          </button>
+          <button type="button" onClick={onEdit} className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-accent transition-colors cursor-pointer" title="Editar" aria-label={`Editar ${skill.name}`}>
+            <Pencil size={14} />
+          </button>
+          <button type="button" onClick={onRemove} className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-red-400 transition-colors cursor-pointer" title="Remover" aria-label={`Remover ${skill.name}`}>
+            <Trash2 size={14} />
+          </button>
+        </div>
+      </div>
+      <p className="text-xs text-text-secondary">{skill.description}</p>
+      {skill.whenToUse && <p className="text-xs text-text-muted"><span className="text-text-secondary">Quando usar:</span> {skill.whenToUse}</p>}
+      <div className="flex flex-wrap gap-x-3 text-[11px] text-text-muted">
+        <span>{skill.fileCount} arquivo(s) · {formatBytes(skill.totalBytes)}</span>
+        <span>Atualizada {formatDistanceToNow(new Date(skill.updatedAt), { addSuffix: true, locale: ptBR })}</span>
+        {skill.invocation !== "model" && <span className="font-mono">/{skill.name}</span>}
+      </div>
+    </Card>
+  );
+}
+
+export function AgentSkills({ agentName, onChanged, onCreationStarted }: AgentSkillsProps) {
+  const { addToast } = useToast();
+  const [overview, setOverview] = useState<SkillsOverview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<AgentSkill | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [groupDialog, setGroupDialog] = useState<GroupDialog | null>(null);
+  const [removeGroupTarget, setRemoveGroupTarget] = useState<SkillGroup | null>(null);
+  const [removingGroup, setRemovingGroup] = useState(false);
+  const [collapsed, setCollapsed] = useCachedState<string[]>(`agent:${agentName}:skillGroupsCollapsed`, []);
 
   const load = useCallback(() => {
-    api.get<{ skills: AgentSkill[] }>(`/agents/${agentName}/skills`)
+    api.get<SkillsOverview>(`/agents/${agentName}/skills`)
       .then((data) => {
-        setSkills(data.skills);
+        setOverview({ skills: data.skills, groups: data.groups ?? [] });
         setLoadError(null);
       })
       .catch((err) => setLoadError(errorMessage(err, "Falha ao carregar as skills")));
@@ -414,56 +540,143 @@ export function AgentSkills({ agentName, onChanged }: AgentSkillsProps) {
     }
   };
 
-  if (loadError && !skills) return <p role="alert" className="text-sm text-red-400">{loadError}</p>;
-  if (!skills) return <div role="status" className="flex items-center gap-2 text-sm text-text-muted"><Loader2 size={14} className="animate-spin" /> Carregando skills…</div>;
+  const removeGroup = async () => {
+    if (!removeGroupTarget) return;
+    setRemovingGroup(true);
+    try {
+      await api.delete(`/agents/${agentName}/skill-groups/${removeGroupTarget.id}`);
+      setRemoveGroupTarget(null);
+      load();
+    } catch (err) {
+      addToast("error", errorMessage(err, "Falha ao excluir o grupo"));
+    } finally {
+      setRemovingGroup(false);
+    }
+  };
+
+  const moveSkill = async (skill: AgentSkill, groupId: string | null) => {
+    setOverview((prev) => prev && { ...prev, skills: prev.skills.map((item) => (item.name === skill.name ? { ...item, groupId } : item)) });
+    try {
+      await api.put(`/agents/${agentName}/skills/${skill.name}/group`, { groupId });
+    } catch (err) {
+      addToast("error", errorMessage(err, "Falha ao mover a skill"));
+      load();
+    }
+  };
+
+  const download = async (path: string, filename: string) => {
+    try {
+      await api.download(path, filename);
+    } catch (err) {
+      addToast("error", errorMessage(err, "Falha ao baixar"));
+    }
+  };
+
+  if (loadError && !overview) return <p role="alert" className="text-sm text-red-400">{loadError}</p>;
+  if (!overview) return <div role="status" className="flex items-center gap-2 text-sm text-text-muted"><Loader2 size={14} className="animate-spin" /> Carregando skills…</div>;
+
+  const { skills } = overview;
+  const groups = [...overview.groups].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  const groupIds = new Set(groups.map((group) => group.id));
+  const ungrouped = skills.filter((skill) => !skill.groupId || !groupIds.has(skill.groupId));
+  const sections = groups.map((group) => ({ group, skills: skills.filter((skill) => skill.groupId === group.id) }));
+
+  const renderSkill = (skill: AgentSkill) => (
+    <SkillCard
+      key={skill.name}
+      skill={skill}
+      groups={groups}
+      onMove={(groupId) => void moveSkill(skill, groupId)}
+      onDownload={() => void download(`/agents/${agentName}/skills/${skill.name}/download`, `${skill.name}.skill`)}
+      onEdit={() => setEditing(skill.name)}
+      onRemove={() => setRemoveTarget(skill)}
+    />
+  );
+
+  const toggle = (key: string) => setCollapsed((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]));
+
+  const renderSection = (key: string, title: string, items: AgentSkill[], group?: SkillGroup) => {
+    const open = !collapsed.includes(key);
+    return (
+      <section key={key} className="space-y-2" aria-label={`Grupo ${title}`}>
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={() => toggle(key)} aria-expanded={open} className="flex min-w-0 items-center gap-1.5 py-1 text-sm font-medium text-text-primary cursor-pointer">
+            {open ? <ChevronDown size={14} className="shrink-0 text-text-muted" /> : <ChevronRight size={14} className="shrink-0 text-text-muted" />}
+            <Folder size={14} className="shrink-0 text-text-muted" />
+            <span className="truncate">{title}</span>
+            <span className="text-xs font-normal text-text-muted">{items.length}</span>
+          </button>
+          {group && (
+            <div className="ml-auto flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={items.length === 0}
+                onClick={() => void download(`/agents/${agentName}/skill-groups/${group.id}/download`, `${group.name.replace(/[\\/:*?"<>|]/g, "-")}.zip`)}
+                className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-accent transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                title={items.length === 0 ? "O grupo não tem skills para baixar" : "Baixar o grupo para enviar a outra pessoa"}
+                aria-label={`Baixar grupo ${group.name}`}
+              >
+                <Download size={13} />
+              </button>
+              <button type="button" onClick={() => setGroupDialog({ mode: "rename", group })} className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-accent transition-colors cursor-pointer" title="Renomear grupo" aria-label={`Renomear grupo ${group.name}`}>
+                <Pencil size={13} />
+              </button>
+              <button type="button" onClick={() => setRemoveGroupTarget(group)} className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-red-400 transition-colors cursor-pointer" title="Excluir grupo" aria-label={`Excluir grupo ${group.name}`}>
+                <Trash2 size={13} />
+              </button>
+            </div>
+          )}
+        </div>
+        {open && items.length === 0 && <p className="pl-6 text-xs text-text-muted">Nenhuma skill neste grupo. Use o seletor de grupo de uma skill para trazê-la para cá.</p>}
+        {open && items.length > 0 && <div className="space-y-2 md:pl-6">{items.map(renderSkill)}</div>}
+      </section>
+    );
+  };
 
   return (
     <section className="space-y-4" aria-label="Skills">
-      <div className="flex items-start gap-3">
-        <p className="text-sm text-text-muted flex-1">
+      <div className="flex flex-wrap items-start gap-3">
+        <p className="text-sm text-text-muted flex-1 min-w-60">
           Skills são pacotes de instruções, scripts e arquivos que o agente usa sozinho quando o pedido combina com a descrição, ou quando você escolhe a skill na conversa.
           Valem para todas as conversas e agendamentos deste agente, nos runtimes Claude e Codex.
         </p>
-        <Button size="sm" onClick={() => setInstallOpen(true)}><Plus size={13} /> Instalar skill</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={() => setCreateOpen(true)}><Sparkles size={13} /> Criar skill</Button>
+          <Button size="sm" variant="secondary" onClick={() => setInstallOpen(true)}><Plus size={13} /> Instalar skill</Button>
+          <Button size="sm" variant="ghost" onClick={() => setGroupDialog({ mode: "create" })}><FolderPlus size={13} /> Novo grupo</Button>
+        </div>
       </div>
 
-      {skills.length === 0 && (
+      {skills.length === 0 && groups.length === 0 && (
         <Card className="py-10 px-4 text-center">
-          <p className="text-sm text-text-muted">Nenhuma skill instalada neste agente.</p>
+          <p className="text-sm text-text-muted">Nenhuma skill neste agente. Crie uma descrevendo o que você precisa ou instale uma pronta.</p>
         </Card>
       )}
 
-      {skills.map((skill) => (
-        <Card key={skill.name} className="px-4 py-3 space-y-2">
-          <div className="flex items-center gap-2">
-            <Sparkles size={14} className="text-text-muted shrink-0" />
-            <span className="text-sm font-medium font-mono truncate">{skill.name}</span>
-            <Badge variant={INVOCATION_BADGE[skill.invocation].variant}>{INVOCATION_BADGE[skill.invocation].label}</Badge>
-            <div className="ml-auto flex items-center gap-1 shrink-0">
-              <button type="button" onClick={() => setEditing(skill.name)} className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-accent transition-colors cursor-pointer" title="Editar" aria-label={`Editar ${skill.name}`}>
-                <Pencil size={14} />
-              </button>
-              <button type="button" onClick={() => setRemoveTarget(skill)} className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-red-400 transition-colors cursor-pointer" title="Remover" aria-label={`Remover ${skill.name}`}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          </div>
-          <p className="text-xs text-text-secondary">{skill.description}</p>
-          {skill.whenToUse && <p className="text-xs text-text-muted"><span className="text-text-secondary">Quando usar:</span> {skill.whenToUse}</p>}
-          <div className="flex flex-wrap gap-x-3 text-[11px] text-text-muted">
-            <span>{skill.fileCount} arquivo(s) · {formatBytes(skill.totalBytes)}</span>
-            <span>Atualizada {formatDistanceToNow(new Date(skill.updatedAt), { addSuffix: true, locale: ptBR })}</span>
-            {skill.invocation !== "model" && <span className="font-mono">/{skill.name}</span>}
-          </div>
-        </Card>
-      ))}
+      {groups.length === 0 && skills.map(renderSkill)}
+
+      {groups.length > 0 && sections.map(({ group, skills: items }) => renderSection(group.id, group.name, items, group))}
+      {groups.length > 0 && ungrouped.length > 0 && renderSection("__ungrouped", "Sem grupo", ungrouped)}
+
+      {createOpen && (
+        <CreateSkillModal
+          agentName={agentName}
+          onClose={() => setCreateOpen(false)}
+          onStarted={(executionId) => {
+            setCreateOpen(false);
+            addToast("success", "Criação iniciada. Responda às perguntas do agente na conversa.");
+            onCreationStarted(executionId);
+          }}
+        />
+      )}
 
       {installOpen && (
         <InstallSkillModal
           agentName={agentName}
           onClose={() => setInstallOpen(false)}
-          onInstalled={(names) => {
-            addToast("success", names.length === 1 ? `Skill "${names[0]}" instalada` : `${names.length} skills instaladas`);
+          onInstalled={(names, group) => {
+            const installed = names.length === 1 ? `Skill "${names[0]}" instalada` : `${names.length} skills instaladas`;
+            addToast("success", group ? `${installed} no grupo "${group}"` : installed);
             setInstallOpen(false);
             refresh();
           }}
@@ -471,6 +684,8 @@ export function AgentSkills({ agentName, onChanged }: AgentSkillsProps) {
       )}
 
       {editing && <EditSkillModal agentName={agentName} name={editing} onClose={() => setEditing(null)} onSaved={refresh} />}
+
+      {groupDialog && <GroupNameModal agentName={agentName} dialog={groupDialog} onClose={() => setGroupDialog(null)} onSaved={load} />}
 
       <Modal open={removeTarget !== null} onClose={() => setRemoveTarget(null)} title="Remover skill" dismissible={!removing}>
         <div className="space-y-4">
@@ -480,6 +695,18 @@ export function AgentSkills({ agentName, onChanged }: AgentSkillsProps) {
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" disabled={removing} onClick={() => setRemoveTarget(null)}>Cancelar</Button>
             <Button size="sm" variant="danger" disabled={removing} onClick={() => void remove()}>{removing ? "Removendo…" : "Remover"}</Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={removeGroupTarget !== null} onClose={() => setRemoveGroupTarget(null)} title="Excluir grupo" dismissible={!removingGroup}>
+        <div className="space-y-4">
+          <p className="text-sm text-text-secondary">
+            Excluir o grupo <strong className="text-text-primary">{removeGroupTarget?.name}</strong>? As skills dele continuam instaladas e voltam para "Sem grupo".
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="ghost" disabled={removingGroup} onClick={() => setRemoveGroupTarget(null)}>Cancelar</Button>
+            <Button size="sm" variant="danger" disabled={removingGroup} onClick={() => void removeGroup()}>{removingGroup ? "Excluindo…" : "Excluir grupo"}</Button>
           </div>
         </div>
       </Modal>

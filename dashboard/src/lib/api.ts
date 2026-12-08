@@ -92,4 +92,19 @@ export const api = {
     }),
 
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+
+  download: async (path: string, filename: string): Promise<void> => {
+    const token = getToken();
+    const res = await fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) {
+      const body: Record<string, unknown> = await res.json().catch(() => ({}));
+      throw new ApiError(errorMessage(res, body), res.status, body);
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  },
 };

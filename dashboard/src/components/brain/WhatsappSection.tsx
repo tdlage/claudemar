@@ -1,15 +1,106 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageCircle, QrCode, Upload, Play, Unplug, Users, User, X, ListChecks } from "lucide-react";
+import { History, MessageCircle, QrCode, Upload, Play, RefreshCw, Unplug, Users, User, X, ListChecks } from "lucide-react";
 import { api } from "../../lib/api";
 import { isAdmin } from "../../hooks/useAuth";
 import { useDebounce } from "../../hooks/useDebounce";
+import { useSocketEvent } from "../../hooks/useSocket";
+import { formatExecutionDateTime } from "../../lib/format";
 import { Badge } from "../shared/Badge";
 import { Button } from "../shared/Button";
 import { Modal } from "../shared/Modal";
 import { useToast } from "../shared/Toast";
-import type { BrainWhatsappChat, BrainWhatsappChatOption, BrainWhatsappStatus } from "../../lib/types";
+import type {
+  BrainWhatsappBridgeImage,
+  BrainWhatsappChat,
+  BrainWhatsappChatOption,
+  BrainWhatsappRecovery,
+  BrainWhatsappStatus,
+} from "../../lib/types";
 
 const QR_POLL_MS = 3000;
+const RECOVERY_DEFAULT_HOURS = 24;
+
+function toLocalInput(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function RecoverySummary({ recovery, admin }: { recovery: BrainWhatsappRecovery; admin: boolean }) {
+  const period = `${formatExecutionDateTime(recovery.from)} → ${formatExecutionDateTime(recovery.to)}`;
+  if (recovery.status === "error") {
+    return <p className="text-xs text-danger">Recuperação ({period}) falhou: {recovery.error}</p>;
+  }
+  const counts = [
+    `${recovery.messages} mensagem(ns) em ${recovery.chats} conversa(s)`,
+    `${recovery.emitted} nova(s)`,
+    `${recovery.duplicate} já no brain`,
+    ...(admin ? [] : [`${recovery.notSelected} fora da seleção`]),
+  ].join(" · ");
+  return (
+    <p className="text-xs text-text-muted">
+      {recovery.status === "running" ? "Recuperando" : "Recuperação concluída"} ({period}): {counts}
+    </p>
+  );
+}
+
+function RecoveryModal({ open, onClose, onStarted }: { open: boolean; onClose: () => void; onStarted: (r: BrainWhatsappRecovery) => void }) {
+  const { addToast } = useToast();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const now = new Date();
+    setFrom(toLocalInput(new Date(now.getTime() - RECOVERY_DEFAULT_HOURS * 3_600_000)));
+    setTo(toLocalInput(now));
+  }, [open]);
+
+  const submit = async () => {
+    setSaving(true);
+    try {
+      const recovery = await api.post<BrainWhatsappRecovery>("/brain/whatsapp/recover", {
+        from: new Date(from).toISOString(),
+        to: new Date(to).toISOString(),
+      });
+      onStarted(recovery);
+      addToast("info", "Recuperação iniciada — o andamento aparece no card do WhatsApp");
+      onClose();
+    } catch (e) {
+      addToast("error", e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Recuperar mensagens do WhatsApp">
+      <div className="space-y-3">
+        <p className="text-xs text-text-muted">
+          Relê do bridge as mensagens de um período que o webhook não entregou (bridge fora do ar, URL do webhook errada…).
+          Elas passam pelo mesmo caminho das mensagens ao vivo; as que já estão no brain são ignoradas.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1 text-xs text-text-muted">
+            De
+            <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} className={inputClass} />
+          </label>
+          <label className="space-y-1 text-xs text-text-muted">
+            Até
+            <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} className={inputClass} />
+          </label>
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button size="sm" onClick={submit} disabled={saving || !from || !to}>
+            {saving ? "Iniciando…" : "Recuperar"}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 const inputClass =
   "w-full bg-bg border border-border rounded-md px-3 py-1.5 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent";
@@ -143,22 +234,38 @@ export function WhatsappSection() {
   const { addToast } = useToast();
   const admin = isAdmin();
   const [status, setStatus] = useState<BrainWhatsappStatus | null>(null);
+  const [bridge, setBridge] = useState<BrainWhatsappBridgeImage | null>(null);
   const [selected, setSelected] = useState<BrainWhatsappChat[]>([]);
   const [qr, setQr] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [recoverOpen, setRecoverOpen] = useState(false);
   const [busy, setBusy] = useState<"qr" | "start" | "import" | "disconnect" | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(() => {
     api.get<BrainWhatsappStatus>("/brain/whatsapp/status").then(setStatus).catch(() => {});
-  }, []);
+    if (admin) api.get<BrainWhatsappBridgeImage>("/brain/whatsapp/bridge").then(setBridge).catch(() => {});
+  }, [admin]);
 
   useEffect(() => {
     refresh();
     api.get<BrainWhatsappChat[]>("/brain/whatsapp/selection").then(setSelected).catch(() => {});
   }, [refresh]);
+
+  const setRecovery = useCallback((recovery: BrainWhatsappRecovery) => {
+    setStatus((prev) => (prev ? { ...prev, recovery } : prev));
+  }, []);
+
+  useSocketEvent<BrainWhatsappRecovery>("brain:whatsapp", (recovery) => {
+    setRecovery(recovery);
+    if (recovery.status === "done") {
+      addToast("success", `WhatsApp: ${recovery.emitted} mensagem(ns) recuperada(s), ${recovery.duplicate} já estavam no brain`);
+    } else if (recovery.status === "error") {
+      addToast("error", `Recuperação do WhatsApp falhou: ${recovery.error}`);
+    }
+  });
 
   useEffect(() => {
     if (!qrOpen) return;
@@ -185,21 +292,26 @@ export function WhatsappSection() {
       setQrOpen(true);
     } catch (e) {
       addToast("error", e instanceof Error ? e.message : String(e));
+      refresh();
     } finally {
       setBusy(null);
     }
   };
 
-  const startBridge = async () => {
+  const startBridge = async (updating: boolean) => {
     setBusy("start");
     try {
       const next = await api.post<BrainWhatsappStatus>("/brain/whatsapp/start", {});
       setStatus((prev) => (prev ? { ...prev, ...next } : prev));
-      addToast(next.reachable ? "success" : "error", next.reachable ? "Container no ar" : `Container segue inacessível: ${next.detail}`);
+      addToast(
+        next.reachable ? "success" : "error",
+        next.reachable ? (updating ? "Container atualizado" : "Container no ar") : `Container segue inacessível: ${next.detail}`,
+      );
     } catch (e) {
       addToast("error", e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
+      refresh();
     }
   };
 
@@ -275,6 +387,13 @@ export function WhatsappSection() {
             : "O administrador ainda não habilitou o WhatsApp no servidor."}
         </p>
       )}
+      {admin && bridge?.outdated && (
+        <p className="text-xs text-warning">
+          O container roda <span className="font-mono">{bridge.running}</span>, mas a versão fixada no docker-compose.yml é{" "}
+          <span className="font-mono">{bridge.expected}</span>. Use "Atualizar container" para recriá-lo — a sessão pareada é
+          mantida.
+        </p>
+      )}
       {status && !status.reachable && (
         <p className="text-xs text-warning">
           {admin ? (
@@ -289,15 +408,33 @@ export function WhatsappSection() {
       )}
       <div className="flex flex-wrap gap-2">
         {admin && status && !status.reachable && (
-          <Button size="sm" variant="secondary" onClick={startBridge} disabled={busy !== null} className="flex items-center gap-1.5">
+          <Button size="sm" variant="secondary" onClick={() => void startBridge(false)} disabled={busy !== null} className="flex items-center gap-1.5">
             <Play size={14} />
             {busy === "start" ? "Subindo…" : "Iniciar container"}
+          </Button>
+        )}
+        {admin && status?.reachable && bridge?.outdated && (
+          <Button size="sm" variant="secondary" onClick={() => void startBridge(true)} disabled={busy !== null} className="flex items-center gap-1.5">
+            <RefreshCw size={14} />
+            {busy === "start" ? "Atualizando…" : "Atualizar container"}
           </Button>
         )}
         {status?.reachable && !active && (
           <Button size="sm" variant="secondary" onClick={showQr} disabled={busy !== null} className="flex items-center gap-1.5">
             <QrCode size={14} />
             {busy === "qr" ? "Buscando…" : status.paired ? "Mostrar QR de pareamento" : "Parear meu número"}
+          </Button>
+        )}
+        {active && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setRecoverOpen(true)}
+            disabled={busy !== null || status?.recovery?.status === "running"}
+            className="flex items-center gap-1.5"
+          >
+            <History size={14} />
+            {status?.recovery?.status === "running" ? "Recuperando…" : "Recuperar mensagens"}
           </Button>
         )}
         {active && !admin && (
@@ -333,6 +470,8 @@ export function WhatsappSection() {
           }}
         />
       </div>
+
+      {status?.recovery && <RecoverySummary recovery={status.recovery} admin={admin} />}
 
       {status?.paired && !admin && (
         <div className="space-y-1.5 pt-2 border-t border-border">
@@ -385,6 +524,8 @@ export function WhatsappSection() {
           </Button>
         </div>
       </Modal>
+
+      <RecoveryModal open={recoverOpen} onClose={() => setRecoverOpen(false)} onStarted={setRecovery} />
 
       <Modal open={confirmDisconnect} onClose={() => setConfirmDisconnect(false)} title="Desconectar WhatsApp">
         <div className="space-y-4">

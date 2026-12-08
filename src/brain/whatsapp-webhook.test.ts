@@ -10,7 +10,7 @@ process.env.CLAUDEMAR_DATA ??= mkdtempSync(resolve(tmpdir(), "claudemar-test-"))
 process.env.BRAIN_ROOT ??= mkdtempSync(resolve(tmpdir(), "brain-wa-webhook-test-"));
 process.env.REDIS_URL = "redis://127.0.0.1:63999";
 
-const { mapWebhookToEvent } = await import("./connectors/whatsapp.js");
+const { bridgeMediaPath, mapWebhookToEvent } = await import("./connectors/whatsapp.js");
 
 const base = {
   device_id: "wa",
@@ -87,4 +87,47 @@ test("sem nome do remetente cai no número, nunca no JID do grupo", () => {
     },
   })!;
   assert.equal(mapped.event.participants[0].name, "553188751812");
+});
+
+test("payload do bridge v9: remetente de grupo vem de from/from_name", () => {
+  const mapped = mapWebhookToEvent({
+    event: "message",
+    device_id: "5531999999999@s.whatsapp.net",
+    payload: {
+      id: "3EB0C127D7BACC83D6A1",
+      chat_id: "120363166488862688@g.us",
+      from: "553188751812@s.whatsapp.net",
+      from_name: "Joana",
+      timestamp: "2026-12-08T12:54:56Z",
+      body: "combinado então",
+    },
+  })!;
+  assert.equal(mapped.event.subchannel, "group");
+  assert.equal(mapped.event.participants[0].handle, "553188751812@s.whatsapp.net");
+  assert.equal(mapped.event.participants[0].name, "Joana");
+  assert.equal(mapped.chatJid, "120363166488862688@g.us");
+});
+
+test("payload do bridge v9: nota de voz no campo audio é marcada para transcrição", () => {
+  const mapped = mapWebhookToEvent({
+    event: "message",
+    device_id: "5531999999999@s.whatsapp.net",
+    payload: {
+      id: "3EB0C127D7BACC83D6A5",
+      chat_id: "5511999999999@s.whatsapp.net",
+      from: "5511999999999@s.whatsapp.net",
+      timestamp: "2026-12-08T00:33:47Z",
+      audio: { url: "https://mmg.whatsapp.net/v/t62.7117-24/audio.enc" },
+    },
+  })!;
+  assert.equal(mapped.voiceNoteId, "3EB0C127D7BACC83D6A5");
+  assert.equal(mapped.chatJid, "5511999999999@s.whatsapp.net");
+});
+
+test("só apaga arquivos dentro do diretório de mídia do bridge", () => {
+  assert.equal(bridgeMediaPath("statics/media/5511999999999/2026-12-08/a.ogg"), "statics/media/5511999999999/2026-12-08/a.ogg");
+  assert.equal(bridgeMediaPath("statics/media/../../storages/whatsapp.db"), null);
+  assert.equal(bridgeMediaPath("/app/storages/whatsapp.db"), null);
+  assert.equal(bridgeMediaPath("statics/mediax/a.ogg"), null);
+  assert.equal(bridgeMediaPath(""), null);
 });

@@ -90,6 +90,10 @@ export function buildOptions(params: BuildOptionsParams): Options {
     options.skills = params.skills;
   }
 
+  if (params.plugins && params.plugins.length > 0) {
+    options.plugins = params.plugins.map((path) => ({ type: "local", path }));
+  }
+
   if (params.subagents && Object.keys(params.subagents).length > 0) {
     options.agents = params.subagents;
     options.allowedTools = ["Agent"];

@@ -35,6 +35,15 @@ function removeFolder(tree: DriveTree, folderId: string): void {
   tree.skipped = tree.skipped.filter((entry) => !doomed.has(entry.parentId));
 }
 
+// A mesma mudança pode chegar por uma listagem e pelo feed fora de ordem: um estado mais antigo que
+// o já conhecido é ignorado (a versão do Drive só cresce).
+function isStale(knownRevision: string | null | undefined, file: drive_v3.Schema$File | null): boolean {
+  if (!knownRevision || !file?.version) return false;
+  const known = Number(knownRevision);
+  const incoming = Number(file.version);
+  return Number.isFinite(known) && Number.isFinite(incoming) && incoming < known;
+}
+
 function addResolved(tree: DriveTree, item: drive_v3.Schema$File, parentId: string, resolved: RemoteFile | { reason: string }): void {
   if ("reason" in resolved) tree.skipped.push({ id: item.id!, parentId, name: item.name || item.id!, reason: resolved.reason });
   else tree.files.push({ ...resolved, parentId });
@@ -70,18 +79,18 @@ export async function applyChangesToTree(tree: DriveTree, rootId: string, change
 
     const parentId = file ? (file.parents ?? []).find((parent) => folderIds().has(parent)) : undefined;
     const existingFolder = tree.folders.find((folder) => folder.id === id);
+    const existingFile = tree.files.find((entry) => entry.id === id && entry.sourceId === id);
+    if (isStale(existingFolder?.revision ?? existingFile?.revision, file)) continue;
     if (existingFolder || file?.mimeType === FOLDER_MIME) {
       if (existingFolder && !parentId) {
         removeFolder(tree, id);
         result.changed = true;
       } else if (existingFolder && parentId) {
         const name = file?.name || existingFolder.name;
-        if (name !== existingFolder.name || parentId !== existingFolder.parentId) {
-          tree.folders = tree.folders.map((folder) => (folder.id === id ? { ...folder, name, parentId } : folder));
-          result.changed = true;
-        }
+        if (name !== existingFolder.name || parentId !== existingFolder.parentId) result.changed = true;
+        tree.folders = tree.folders.map((folder) => (folder.id === id ? { ...folder, name, parentId, revision: file?.version ?? folder.revision } : folder));
       } else if (parentId && file) {
-        tree.folders.push({ id, parentId, name: file.name || id, createdTime: file.createdTime ?? null });
+        tree.folders.push({ id, parentId, name: file.name || id, createdTime: file.createdTime ?? null, revision: file.version ?? null });
         const subtree = await sources.listSubtree(id);
         const known = new Set([...tree.folders.map((folder) => folder.id), ...tree.files.map((entry) => entry.id), ...tree.skipped.map((entry) => entry.id)]);
         tree.folders.push(...subtree.folders.filter((folder) => !known.has(folder.id)));

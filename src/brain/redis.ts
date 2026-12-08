@@ -161,6 +161,10 @@ export async function markSeen(scope: BrainScope, hash: string): Promise<boolean
   return result === "OK";
 }
 
+export async function isSeen(scope: BrainScope, hash: string): Promise<boolean> {
+  return (await getRedis().exists(brainKeys(scope).seen(hash))) === 1;
+}
+
 export async function clearSeen(scope: BrainScope, hash: string): Promise<void> {
   await getRedis().del(brainKeys(scope).seen(hash));
 }

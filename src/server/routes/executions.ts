@@ -26,6 +26,7 @@ import { isJevConfigured } from "../../jev/client.js";
 import type { AgentRuntime } from "../../providers/llm.js";
 import { assessSessionComplexity, automaticEffort } from "../../jev/session-complexity.js";
 import { userInvocableSkill } from "../../agents/skills.js";
+import { planSkillCreation, SkillCreationError } from "../../agents/skill-creation.js";
 
 export const executionsRouter = Router();
 
@@ -122,7 +123,7 @@ executionsRouter.post("/", validateIsolationInstruction, async (req, res) => {
     res.status(409).json({ error: "Serviço em reinício para atualização — tente novamente em instantes" });
     return;
   }
-  const { targetType, targetName, prompt, blocks, resumeSessionId, repoName, planMode, permissionMode, effort, effortAuto, agentName, forceQueue, skipSystemPrompt, skipIsolationInstruction, schedulerMode, model, skill } = req.body;
+  const { targetType, targetName, prompt, blocks, resumeSessionId, repoName, planMode, permissionMode, effort, effortAuto, agentName, forceQueue, skipSystemPrompt, skipIsolationInstruction, schedulerMode, model, skill, skillCreation } = req.body;
 
   let imageBlocks: MessageBlock[];
   try {
@@ -212,6 +213,24 @@ executionsRouter.post("/", validateIsolationInstruction, async (req, res) => {
     }
     finalPrompt = `${runtime === "codex" ? "$" : "/"}${skill} ${finalPrompt}`;
   }
+  let plugins: string[] | undefined;
+  if (skillCreation !== undefined) {
+    const sourceSessionId = (skillCreation as { sourceSessionId?: unknown } | null)?.sourceSessionId;
+    if (targetType !== "agent" || skill !== undefined || !skillCreation || typeof skillCreation !== "object" || (sourceSessionId !== undefined && typeof sourceSessionId !== "string")) {
+      res.status(400).json({ error: "Pedido de criação de skill inválido" }); return;
+    }
+    if (executionManager.isSessionBusy(targetType, effectiveTargetName, username)) {
+      res.status(409).json({ error: "Este agente está com uma execução sua em andamento. Aguarde terminar ou interrompa antes de criar uma skill." }); return;
+    }
+    try {
+      const plan = await planSkillCreation({ agentName: effectiveTargetName, agentRoot: cwd, runtime, request: prompt, sourceSessionId });
+      finalPrompt = plan.prompt;
+      plugins = plan.plugins;
+    } catch (err) {
+      if (!(err instanceof SkillCreationError)) throw err;
+      res.status(err.status).json({ error: err.message }); return;
+    }
+  }
   const execBlocks = imageBlocks.length > 0 ? withText(imageBlocks, finalPrompt) : undefined;
   const automatic = req.ctx?.role === "user";
   const resolvedEffort = req.ctx?.role === "user"
@@ -224,7 +243,7 @@ executionsRouter.post("/", validateIsolationInstruction, async (req, res) => {
     prompt: finalPrompt,
     source: "web" as const,
     cwd,
-    resumeSessionId,
+    resumeSessionId: skillCreation ? null : resumeSessionId,
     planMode,
     permissionMode: requestedMode,
     agentName,
@@ -240,16 +259,20 @@ executionsRouter.post("/", validateIsolationInstruction, async (req, res) => {
   const targetActive = executionManager.isTargetActive(targetType, effectiveTargetName);
   const hasQueuedItems = commandQueue.getByTarget(targetType, effectiveTargetName).length > 0;
 
-  if (forceQueue && (targetActive || hasQueuedItems)) {
+  if (forceQueue && !skillCreation && (targetActive || hasQueuedItems)) {
     const item = await commandQueue.enqueue({ ...queuePayload, imageBlocks });
     res.status(202).json({ queued: true, queueItem: { id: item.id, seqId: item.seqId } });
     return;
   }
 
+  // A criação de skill sempre abre uma sessão nova: o skill-creator só é carregado quando a sessão nasce.
+  if (skillCreation) executionManager.clearSessionId(targetType, effectiveTargetName, username ?? "admin");
+
   const id = executionManager.startExecution({
     ...queuePayload,
     rawPrompt: prompt,
     blocks: execBlocks,
+    plugins,
     schedulerMode: targetType === "agent" && Boolean(schedulerMode),
   });
 

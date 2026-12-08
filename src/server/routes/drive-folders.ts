@@ -52,7 +52,8 @@ export function registerDriveFolderRoutes(router: Router, resolveTarget: DriveTa
   }));
 
   router.post("/:name/drive-folders/:id/sync", driveRoute(async (req, res) => {
-    res.json(requestSync(req.ctx!, resolveTarget(req), param(req, "id")));
+    const full = (req.body as { full?: unknown } | undefined)?.full === true;
+    res.json(await requestSync(req.ctx!, resolveTarget(req), param(req, "id"), full));
   }));
 
   router.delete("/:name/drive-folders/:id", driveRoute(async (req, res) => {

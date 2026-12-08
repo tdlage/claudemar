@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { lstatSync, readdirSync } from "node:fs";
 import { chmod, copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, posix } from "node:path";
 import { truncateUtf8 } from "../byte-utils.js";
@@ -8,6 +9,7 @@ export interface MirrorFolder {
   parentId: string;
   name: string;
   createdTime: string | null;
+  revision?: string | null;
 }
 
 export interface MirrorFile {
@@ -245,26 +247,44 @@ async function intact(root: string, entry: ManifestEntry): Promise<boolean> {
   }
 }
 
+const SCAN_SLICE_MS = 8;
+
+// Leituras síncronas custam uma fração das assíncronas por arquivo; a varredura cede o event loop
+// a cada fatia de tempo para não travar o servidor em pastas grandes.
 export async function scanLocalTree(root: string): Promise<LocalTree | null> {
   const tree: LocalTree = { files: new Map(), directories: new Set() };
-  const walk = async (dir: string, rel: string): Promise<void> => {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
+  const pending: [string, string][] = [[root, ""]];
+  let sliceStart = performance.now();
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [dir, rel] = next;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (err) {
+      if (errorCode(err) !== "ENOENT") throw err;
+      if (dir === root) return null;
+      tree.directories.delete(rel);
+      continue;
+    }
+    for (const entry of entries) {
       const path = rel ? `${rel}/${entry.name}` : entry.name;
       const absolute = join(dir, entry.name);
       if (entry.isDirectory()) {
         tree.directories.add(path);
-        await walk(absolute, path);
-      } else {
-        const info = await lstat(absolute);
+        pending.push([absolute, path]);
+        continue;
+      }
+      try {
+        const info = lstatSync(absolute);
         tree.files.set(path, { size: info.isFile() ? info.size : -1, mtimeMs: info.mtimeMs, ino: info.ino });
+      } catch (err) {
+        if (errorCode(err) !== "ENOENT") throw err;
       }
     }
-  };
-  try {
-    await walk(root, "");
-  } catch (err) {
-    if (errorCode(err) === "ENOENT") return null;
-    throw err;
+    if (performance.now() - sliceStart >= SCAN_SLICE_MS) {
+      await new Promise<void>((resume) => setImmediate(resume));
+      sliceStart = performance.now();
+    }
   }
   return tree;
 }
@@ -317,7 +337,7 @@ async function linkOrCopy(source: string, destination: string): Promise<void> {
   }
 }
 
-async function forEachLimit<T>(items: T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
+export async function forEachLimit<T>(items: T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
   const failures: unknown[] = [];
   const worker = async () => {
@@ -558,7 +578,10 @@ export async function applyIncremental(options: MirrorOptions & { protectLocalEd
       return { ...move, temp };
     }));
     for (const entry of removals.values()) await rm(join(root, entry.path), { force: true });
-    for (const directory of plan.directories) await mkdir(join(root, directory), { recursive: true });
+    const knownDirectories = new Set((previous.folders ?? []).map((folder) => folder.path));
+    for (const directory of plan.directories) {
+      if (!knownDirectories.has(directory)) await mkdir(join(root, directory), { recursive: true });
+    }
     const placed: ManifestEntry[] = [];
     for (const move of parked) {
       await mkdir(dirname(join(root, move.file.path)), { recursive: true });

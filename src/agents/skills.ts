@@ -7,6 +7,19 @@ import matter from "gray-matter";
 import { dump, load } from "js-yaml";
 import { getAgentPaths } from "./manager.js";
 import { ArchiveError, fetchGithubFiles, isZip, parseGithubUrl, readZip, type ArchiveFile } from "./skill-archive.js";
+import {
+  assignSkillGroup,
+  createSkillGroup,
+  forgetSkillGroup,
+  groupSkillsUnder,
+  moveSkillGroupAssignment,
+  pruneSkillGroups,
+  readSkillGroups,
+  removeSkillGroup,
+  renameSkillGroup,
+  SkillGroupError,
+  type SkillGroup,
+} from "./skill-groups.js";
 
 export const SKILL_INVOCATIONS = ["auto", "manual", "model"] as const;
 export type SkillInvocation = (typeof SKILL_INVOCATIONS)[number];
@@ -19,6 +32,7 @@ export interface SkillTrigger {
 
 export interface SkillView extends SkillTrigger {
   name: string;
+  groupId: string | null;
   fileCount: number;
   totalBytes: number;
   updatedAt: string;
@@ -51,6 +65,23 @@ export class SkillError extends Error {
   }
 }
 
+export interface SkillExportFile {
+  path: string;
+  source: string;
+  mode: number;
+}
+
+export interface SkillExport {
+  filename: string;
+  files: SkillExportFile[];
+  manifest: string | null;
+}
+
+export interface SkillImport {
+  installed: string[];
+  group: string | null;
+}
+
 interface SkillPackage {
   name: string;
   description: string;
@@ -64,6 +95,7 @@ const MAX_NAME_LENGTH = 64;
 const MAX_LISTING_LENGTH = 1536;
 const LIBRARY_DIR = resolve(homedir(), ".claude", "skills");
 const CODEX_POLICY_FILE = join("agents", "openai.yaml");
+export const GROUP_MANIFEST_FILE = "claudemar-skill-group.json";
 const CODEX_LINK_PREFIX = "../../.claude/skills/";
 
 function agentRoot(agentName: string): string {
@@ -158,11 +190,12 @@ function skillDirs(root: string): string[] {
     .sort();
 }
 
-function skillView(dir: string, name: string): SkillView {
+function skillView(dir: string, name: string, groupId: string | null): SkillView {
   const files = walkFiles(dir);
   const skillMd = join(dir, SKILL_FILE);
   return {
     name,
+    groupId,
     ...triggerOf(parseSkillMd(readFileSync(skillMd, "utf-8")).data),
     fileCount: files.length,
     totalBytes: files.reduce((sum, file) => sum + file.size, 0),
@@ -179,7 +212,37 @@ function skillDir(root: string, name: string): string {
 
 export function listAgentSkills(agentName: string): SkillView[] {
   const root = agentRoot(agentName);
-  return skillDirs(root).map((name) => skillView(join(claudeSkillsDir(root), name), name));
+  const { assignments } = readSkillGroups(root);
+  return skillDirs(root).map((name) => skillView(join(claudeSkillsDir(root), name), name, assignments[name] ?? null));
+}
+
+export function agentSkillNames(agentName: string): string[] {
+  return skillDirs(agentRoot(agentName));
+}
+
+// Skills apagadas direto no disco (por uma sessão do agente, por exemplo) deixam de ocupar um grupo.
+export async function agentSkillsOverview(agentName: string): Promise<{ skills: SkillView[]; groups: SkillGroup[] }> {
+  const root = agentRoot(agentName);
+  await pruneSkillGroups(root, skillDirs(root));
+  return { skills: listAgentSkills(agentName), groups: readSkillGroups(root).groups };
+}
+
+export function createAgentSkillGroup(agentName: string, name: unknown): Promise<SkillGroup> {
+  return createSkillGroup(agentRoot(agentName), name);
+}
+
+export function renameAgentSkillGroup(agentName: string, id: string, name: unknown): Promise<SkillGroup> {
+  return renameSkillGroup(agentRoot(agentName), id, name);
+}
+
+export function removeAgentSkillGroup(agentName: string, id: string): Promise<void> {
+  return removeSkillGroup(agentRoot(agentName), id);
+}
+
+export async function setAgentSkillGroup(agentName: string, name: string, groupId: string | null): Promise<void> {
+  const root = agentRoot(agentName);
+  skillDir(root, name);
+  await assignSkillGroup(root, name, groupId);
 }
 
 export function agentSkillCount(agentName: string): number {
@@ -191,7 +254,7 @@ export function getAgentSkill(agentName: string, name: string): SkillDetail {
   const root = agentRoot(agentName);
   const dir = skillDir(root, name);
   return {
-    ...skillView(dir, name),
+    ...skillView(dir, name, readSkillGroups(root).assignments[name] ?? null),
     instructions: parseSkillMd(readFileSync(join(dir, SKILL_FILE), "utf-8")).body.replace(/^\n+/, ""),
     files: walkFiles(dir).map(({ path, size }) => ({ path, size })),
   };
@@ -375,15 +438,63 @@ function archiveFailure(err: unknown): never {
   throw err;
 }
 
-export async function installFromUpload(agentName: string, buffer: Buffer, replace: boolean): Promise<string[]> {
+function exportFiles(skillsDir: string, name: string): SkillExportFile[] {
+  const dir = join(skillsDir, name);
+  return walkFiles(dir).map((file) => {
+    const source = join(dir, file.path);
+    return { path: `${name}/${file.path}`, source, mode: statSync(source).mode & 0o777 };
+  });
+}
+
+export function exportAgentSkill(agentName: string, name: string): SkillExport {
+  const root = agentRoot(agentName);
+  skillDir(root, name);
+  return { filename: `${name}.skill`, files: exportFiles(claudeSkillsDir(root), name), manifest: null };
+}
+
+// O manifesto na raiz do zip leva o nome do grupo, para a importação recriá-lo no outro agente.
+export function exportAgentSkillGroup(agentName: string, groupId: string): SkillExport {
+  const root = agentRoot(agentName);
+  const { groups, assignments } = readSkillGroups(root);
+  const group = groups.find((item) => item.id === groupId);
+  if (!group) throw new SkillError(404, "Grupo não encontrado.");
+  const names = skillDirs(root).filter((name) => assignments[name] === group.id);
+  if (names.length === 0) throw new SkillError(400, `O grupo "${group.name}" não tem skills para baixar.`);
+  return {
+    filename: `${group.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-")}.zip`,
+    files: names.flatMap((name) => exportFiles(claudeSkillsDir(root), name)),
+    manifest: `${JSON.stringify({ group: group.name }, null, 2)}\n`,
+  };
+}
+
+async function restoreExportedGroup(agentName: string, files: Map<string, ArchiveFile>, installed: string[]): Promise<string | null> {
+  const manifest = files.get(GROUP_MANIFEST_FILE);
+  if (!manifest || installed.length === 0) return null;
+  let name: unknown;
+  try {
+    name = (JSON.parse(manifest.data.toString("utf-8")) as { group?: unknown }).group;
+  } catch {
+    return null;
+  }
+  try {
+    return (await groupSkillsUnder(agentRoot(agentName), name, installed)).name;
+  } catch (err) {
+    if (err instanceof SkillGroupError) return null;
+    throw err;
+  }
+}
+
+export async function installFromUpload(agentName: string, buffer: Buffer, replace: boolean): Promise<SkillImport> {
   if (buffer.length === 0) throw new SkillError(400, "Arquivo vazio");
   if (isZip(buffer)) {
     const files = await readZip(buffer).catch(archiveFailure);
-    return installPackages(agentName, packagesFrom(files), replace);
+    const installed = await installPackages(agentName, packagesFrom(files), replace);
+    return { installed, group: await restoreExportedGroup(agentName, files, installed) };
   }
   const content = buffer.toString("utf-8");
   if (!content.trimStart().startsWith("---")) throw new SkillError(400, `Envie um .zip, um .skill ou um ${SKILL_FILE} com frontmatter.`);
-  return installPackages(agentName, [describePackage("", new Map([[SKILL_FILE, { data: buffer, executable: false }]]))], replace);
+  const installed = await installPackages(agentName, [describePackage("", new Map([[SKILL_FILE, { data: buffer, executable: false }]]))], replace);
+  return { installed, group: null };
 }
 
 export async function installFromGithub(agentName: string, url: string, selected: string[] | null, replace: boolean): Promise<{ installed: string[]; candidates: SkillCandidate[] }> {
@@ -440,18 +551,34 @@ export async function createSkill(agentName: string, name: string, input: SkillI
   return getAgentSkill(agentName, name);
 }
 
-export async function updateSkill(agentName: string, name: string, input: SkillInput): Promise<SkillDetail> {
+export async function updateSkill(agentName: string, name: string, input: SkillInput, newName: string = name): Promise<SkillDetail> {
   assertTrigger(input);
-  const dir = skillDir(agentRoot(agentName), name);
+  const root = agentRoot(agentName);
+  const dir = skillDir(root, name);
+  const renamed = newName !== name;
+  const destination = join(claudeSkillsDir(root), newName);
+  if (renamed) {
+    assertName(newName);
+    if (existsSync(destination)) throw new SkillError(409, `Já existe skill com o nome: ${newName}`);
+  }
   const skillMd = join(dir, SKILL_FILE);
   const parsed = parseSkillMd(await readFile(skillMd, "utf-8"));
-  await writeFile(skillMd, renderSkillMd(applyTrigger(parsed.data, input), input.instructions));
+  const data = applyTrigger(parsed.data, input);
+  if (renamed) data.name = newName;
+  await writeFile(skillMd, renderSkillMd(data, input.instructions));
   await syncCodexPolicy(dir, input.invocation);
-  return getAgentSkill(agentName, name);
+  if (renamed) {
+    await rename(dir, destination);
+    syncCodexSkillLinks(agentName);
+    await moveSkillGroupAssignment(root, name, newName);
+  }
+  return getAgentSkill(agentName, newName);
 }
 
 export async function removeSkill(agentName: string, name: string): Promise<void> {
-  const dir = skillDir(agentRoot(agentName), name);
+  const root = agentRoot(agentName);
+  const dir = skillDir(root, name);
   await rm(dir, { recursive: true, force: true });
   syncCodexSkillLinks(agentName);
+  await forgetSkillGroup(root, name);
 }

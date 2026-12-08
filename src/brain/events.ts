@@ -5,7 +5,7 @@ import type { BrainActivityItem } from "./types.js";
 
 export const brainEvents = new EventEmitter();
 
-export type BrainOwnerEventName = "activity" | "google" | "slack" | "backfill";
+export type BrainOwnerEventName = "activity" | "google" | "slack" | "backfill" | "whatsapp";
 
 /** Todo evento do brain carrega o dono: o socket só o entrega na sala daquele dono. */
 export interface BrainOwnerEvent<T = unknown> {

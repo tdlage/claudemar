@@ -77,3 +77,33 @@ describe("api — mensagens de erro", () => {
     await expect(api.post("/executions", { prompt: "x" })).rejects.toThrow("Erro HTTP 502");
   });
 });
+
+describe("api.download", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it("baixa com o token da sessão e salva com o nome pedido", async () => {
+    localStorage.setItem("dashboard_token", "token-1");
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("zip", { status: 200 }));
+    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn(() => "blob:skill"), revokeObjectURL: vi.fn() });
+    const saved: { href: string; download: string }[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push({ href: this.getAttribute("href") ?? "", download: this.download });
+    });
+
+    await api.download("/agents/vendas/skills/post-social/download", "post-social.skill");
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/agents/vendas/skills/post-social/download", { headers: { Authorization: "Bearer token-1" } });
+    expect(saved).toEqual([{ href: "blob:skill", download: "post-social.skill" }]);
+  });
+
+  it("repassa a mensagem do servidor quando o download é recusado", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ error: "O grupo não tem skills para baixar." }), { status: 400 }));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await expect(api.download("/agents/vendas/skill-groups/g1/download", "Vazio.zip")).rejects.toThrow("O grupo não tem skills para baixar.");
+    expect(click).not.toHaveBeenCalled();
+  });
+});

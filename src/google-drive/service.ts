@@ -207,10 +207,22 @@ export async function connectFolder(ctx: RequestContext, target: DriveTarget, ac
   });
 }
 
-export function requestSync(ctx: RequestContext, target: DriveTarget, linkId: string): DriveFolderView {
+const SYNC_WAIT_MS = 25_000;
+
+// O pedido só responde quando a pasta foi conferida no Drive e os arquivos alterados já estão no disco;
+// acima do limite de espera a resposta volta com syncing=true e a tela acompanha o restante.
+export async function requestSync(ctx: RequestContext, target: DriveTarget, linkId: string, full: boolean): Promise<DriveFolderView> {
   const link = targetLink(target, linkId);
   if (driveStore.getAccount(link.accountId)?.reauthRequired) throw new DriveRequestError(409, REAUTH_MESSAGE);
-  void driveSync.sync(link.id, { force: true });
+  if (full) {
+    void driveSync.syncNow(link.id, { mode: "deep", retrySkipped: true });
+    return folderView(ctx, link);
+  }
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<void>((expire) => {
+    timer = setTimeout(expire, SYNC_WAIT_MS);
+  });
+  await Promise.race([driveSync.syncNow(link.id), limit]).finally(() => clearTimeout(timer));
   return folderView(ctx, link);
 }
 
@@ -229,7 +241,7 @@ export async function setFolderAccess(ctx: RequestContext, target: DriveTarget, 
     await driveSync.flush(link.id);
   }
   await driveStore.setAccess(link.id, access);
-  void driveSync.sync(link.id, { force: true });
+  void driveSync.syncNow(link.id, { mode: "deep" });
   return folderView(ctx, link);
 }
 

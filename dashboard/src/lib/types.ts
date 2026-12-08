@@ -103,8 +103,24 @@ export interface AgentDetail extends AgentInfo {
 
 export type SkillInvocation = "auto" | "manual" | "model";
 
+export interface SkillGroup {
+  id: string;
+  name: string;
+}
+
+export interface SkillSourceSession {
+  sessionId: string;
+  name: string;
+  runtime: AgentRuntime;
+  startedAt: string;
+  lastActivityAt: string;
+  executions: number;
+  firstPrompt: string;
+}
+
 export interface AgentSkill {
   name: string;
+  groupId: string | null;
   description: string;
   whenToUse: string;
   invocation: SkillInvocation;
@@ -904,6 +920,26 @@ export interface BrainWhatsappStatus {
   detail: string;
   webhookConfigured: boolean;
   selected: number;
+  recovery: BrainWhatsappRecovery | null;
+}
+
+export interface BrainWhatsappRecovery {
+  from: string;
+  to: string;
+  status: "running" | "done" | "error";
+  chats: number;
+  messages: number;
+  emitted: number;
+  duplicate: number;
+  notSelected: number;
+  error: string | null;
+  finishedAt: string | null;
+}
+
+export interface BrainWhatsappBridgeImage {
+  expected: string | null;
+  running: string | null;
+  outdated: boolean;
 }
 
 export interface BrainLlmProvider {

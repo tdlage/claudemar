@@ -4,11 +4,12 @@ import { pipeline } from "node:stream/promises";
 import { google, type drive_v3 } from "googleapis";
 import type { OAuth2Client } from "google-auth-library";
 import { lookup as lookupMimeType } from "mime-types";
-import type { MirrorFile, MirrorFolder, TreeSkip } from "./mirror.js";
+import { forEachLimit, type MirrorFile, type MirrorFolder, type TreeSkip } from "./mirror.js";
 
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
 export const SHORTCUT_MIME = "application/vnd.google-apps.shortcut";
 const LIST_CONCURRENCY = 8;
+const LIST_GROUP_SIZE = 50;
 const NATIVE_PREFIX = "application/vnd.google-apps.";
 const METADATA_TIMEOUT_MS = 60_000;
 const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
@@ -124,6 +125,11 @@ export function driveErrorInfo(err: unknown): DriveErrorInfo {
     reason: typeof reason === "string" ? reason : null,
     message: typeof error?.message === "string" ? error.message : fallback,
   };
+}
+
+export function isRateLimitError(err: unknown): boolean {
+  const { status, reason } = driveErrorInfo(err);
+  return status === 429 || (reason !== null && RATE_LIMIT_REASONS.has(reason));
 }
 
 export function isFileLevelError(err: unknown): boolean {
@@ -305,70 +311,134 @@ export async function resolveItem(
   return describeFile(item, source);
 }
 
-export async function listFolderTree(
-  drive: drive_v3.Drive,
-  root: { id: string; driveId: string | null },
-  options: { signal?: AbortSignal },
-): Promise<DriveTree> {
+interface ListedChild {
+  parentId: string;
+  item: drive_v3.Schema$File;
+}
+
+interface ListingScope {
+  drive: drive_v3.Drive;
+  driveId: string | null;
+  signal?: AbortSignal;
+}
+
+async function listChildren(scope: ListingScope, parentIds: string[]): Promise<ListedChild[]> {
+  const wanted = new Set(parentIds);
+  const children: ListedChild[] = [];
+  let pageToken: string | undefined;
+  do {
+    const { data } = await scope.drive.files.list(
+      {
+        q: `(${parentIds.map((id) => `'${id}' in parents`).join(" or ")}) and trashed = false`,
+        fields: `nextPageToken,incompleteSearch,files(${ITEM_FIELDS},parents)`,
+        pageSize: 1000,
+        pageToken,
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true,
+        ...(scope.driveId ? { corpora: "drive", driveId: scope.driveId } : {}),
+      },
+      { signal: scope.signal, timeout: METADATA_TIMEOUT_MS },
+    );
+    if (data.incompleteSearch) throw new Error("Google Drive returned an incomplete folder listing; the sync was stopped to avoid removing files");
+    for (const item of data.files ?? []) {
+      const parentId = (item.parents ?? []).find((id) => wanted.has(id)) ?? (parentIds.length === 1 ? parentIds[0] : undefined);
+      if (item.id && parentId) children.push({ parentId, item });
+    }
+    pageToken = data.nextPageToken ?? undefined;
+  } while (pageToken);
+  return children;
+}
+
+const ungroupedRoots = new Set<string>();
+
+// O Drive às vezes responde vazio (ou recusa) uma consulta com várias pastas: nesse caso cada pasta do
+// grupo é conferida sozinha e, confirmado o problema, a raiz passa a ser listada pasta a pasta.
+async function listGroup(scope: ListingScope, rootId: string, group: string[]): Promise<ListedChild[]> {
+  if (group.length > 1) {
+    try {
+      const children = await listChildren(scope, group);
+      if (children.length > 0) return children;
+    } catch (err) {
+      if (driveErrorInfo(err).status !== 400) throw err;
+      ungroupedRoots.add(rootId);
+    }
+  }
+  const children: ListedChild[] = [];
+  await forEachLimit(group, LIST_CONCURRENCY, async (id) => {
+    children.push(...(await listChildren(scope, [id])));
+  });
+  if (group.length > 1 && children.length > 0) ungroupedRoots.add(rootId);
+  return children;
+}
+
+function chunked<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let start = 0; start < items.length; start += size) chunks.push(items.slice(start, start + size));
+  return chunks;
+}
+
+export interface ListTreeOptions {
+  signal?: AbortSignal;
+  knownFolders?: string[];
+  ungrouped?: boolean;
+}
+
+// Lista a árvore com várias pastas por consulta. As pastas já conhecidas entram na primeira rodada;
+// só fazem parte do resultado as que continuam alcançáveis a partir da raiz.
+export async function listFolderTree(drive: drive_v3.Drive, root: { id: string; driveId: string | null }, options: ListTreeOptions = {}): Promise<DriveTree> {
+  const scope: ListingScope = { drive, driveId: root.driveId, signal: options.signal };
+  const childrenOf = new Map<string, ListedChild[]>();
+  const reachableUnlisted = (): string[] => {
+    const unlisted: string[] = [];
+    const visited = new Set([root.id]);
+    for (const queue = [root.id]; queue.length > 0;) {
+      for (const child of childrenOf.get(queue.shift()!) ?? []) {
+        const id = child.item.id!;
+        if (child.item.mimeType !== FOLDER_MIME || visited.has(id)) continue;
+        visited.add(id);
+        if (childrenOf.has(id)) queue.push(id);
+        else unlisted.push(id);
+      }
+    }
+    return unlisted;
+  };
+
+  for (let batch = [...new Set([root.id, ...(options.knownFolders ?? [])])]; batch.length > 0; batch = reachableUnlisted()) {
+    const groupSize = options.ungrouped || ungroupedRoots.has(root.id) ? 1 : LIST_GROUP_SIZE;
+    for (const id of batch) childrenOf.set(id, []);
+    await forEachLimit(chunked(batch, groupSize), LIST_CONCURRENCY, async (group) => {
+      for (const child of await listGroup(scope, root.id, group)) childrenOf.get(child.parentId)!.push(child);
+    });
+  }
+
   const tree: DriveTree = { folders: [], files: [], skipped: [] };
   const visited = new Set([root.id]);
   const seen = new Set<string>();
-  const listFolder = async (folderId: string): Promise<string[]> => {
-    const subfolders: string[] = [];
-    let pageToken: string | undefined;
-    do {
-      const { data } = await drive.files.list(
-        {
-          q: `'${folderId}' in parents and trashed = false`,
-          fields: `nextPageToken,incompleteSearch,files(${ITEM_FIELDS})`,
-          pageSize: 1000,
-          pageToken,
-          supportsAllDrives: true,
-          includeItemsFromAllDrives: true,
-          ...(root.driveId ? { corpora: "drive", driveId: root.driveId } : {}),
-        },
-        { signal: options.signal, timeout: METADATA_TIMEOUT_MS },
-      );
-      if (data.incompleteSearch) throw new Error("Google Drive returned an incomplete folder listing; the sync was stopped to avoid removing files");
-      for (const item of data.files ?? []) {
-        if (!item.id) continue;
-        const name = item.name || item.id;
-        if (item.mimeType === FOLDER_MIME) {
-          if (visited.has(item.id)) continue;
-          visited.add(item.id);
-          tree.folders.push({ id: item.id, parentId: folderId, name, createdTime: item.createdTime ?? null });
-          subfolders.push(item.id);
-          continue;
-        }
-        if (seen.has(item.id)) continue;
-        seen.add(item.id);
-        const resolved = await resolveItem(drive, item, options.signal);
-        if ("reason" in resolved) tree.skipped.push({ id: item.id, parentId: folderId, name, reason: resolved.reason });
-        else tree.files.push({ ...resolved, parentId: folderId });
-      }
-      pageToken = data.nextPageToken ?? undefined;
-    } while (pageToken);
-    return subfolders;
+  const shortcuts: ListedChild[] = [];
+  const place = (child: ListedChild, resolved: RemoteFile | { reason: string }) => {
+    const id = child.item.id!;
+    if ("reason" in resolved) tree.skipped.push({ id, parentId: child.parentId, name: child.item.name || id, reason: resolved.reason });
+    else tree.files.push({ ...resolved, parentId: child.parentId });
   };
-
-  const queue = [root.id];
-  const running = new Set<Promise<void>>();
-  let failure: unknown = null;
-  while (queue.length > 0 || running.size > 0) {
-    while (failure === null && queue.length > 0 && running.size < LIST_CONCURRENCY) {
-      const task: Promise<void> = listFolder(queue.shift()!)
-        .then((subfolders) => {
-          queue.push(...subfolders);
-        }, (err) => {
-          failure ??= err;
-        })
-        .finally(() => running.delete(task));
-      running.add(task);
+  for (const queue = [root.id]; queue.length > 0;) {
+    for (const child of childrenOf.get(queue.shift()!) ?? []) {
+      const id = child.item.id!;
+      if (child.item.mimeType === FOLDER_MIME) {
+        if (visited.has(id)) continue;
+        visited.add(id);
+        tree.folders.push({ id, parentId: child.parentId, name: child.item.name || id, createdTime: child.item.createdTime ?? null, revision: child.item.version ?? null });
+        queue.push(id);
+        continue;
+      }
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (child.item.mimeType === SHORTCUT_MIME) shortcuts.push(child);
+      else place(child, describeFile(child.item, child.item));
     }
-    if (running.size === 0) break;
-    await Promise.race(running);
   }
-  if (failure !== null) throw failure;
+  await forEachLimit(shortcuts, LIST_CONCURRENCY, async (child) => {
+    place(child, await resolveItem(drive, child.item, options.signal));
+  });
   return tree;
 }
 
@@ -386,13 +456,14 @@ export async function downloadFile(
   await pipeline(body, createWriteStream(destination));
 }
 
-export async function getStartPageToken(drive: drive_v3.Drive): Promise<string> {
-  const { data } = await drive.changes.getStartPageToken({ supportsAllDrives: true }, { timeout: METADATA_TIMEOUT_MS });
+// Itens de um drive compartilhado só aparecem de forma confiável no log de mudanças do próprio drive.
+export async function getStartPageToken(drive: drive_v3.Drive, driveId: string | null): Promise<string> {
+  const { data } = await drive.changes.getStartPageToken({ supportsAllDrives: true, ...(driveId ? { driveId } : {}) }, { timeout: METADATA_TIMEOUT_MS });
   if (!data.startPageToken) throw new Error("Google Drive did not return a change token");
   return data.startPageToken;
 }
 
-export async function listChanges(drive: drive_v3.Drive, startPageToken: string): Promise<{ changes: DriveChange[]; nextStartPageToken: string }> {
+export async function listChanges(drive: drive_v3.Drive, startPageToken: string, driveId: string | null): Promise<{ changes: DriveChange[]; nextStartPageToken: string }> {
   const changes: DriveChange[] = [];
   let pageToken = startPageToken;
   for (;;) {
@@ -404,6 +475,7 @@ export async function listChanges(drive: drive_v3.Drive, startPageToken: string)
         includeRemoved: true,
         includeItemsFromAllDrives: true,
         supportsAllDrives: true,
+        ...(driveId ? { driveId } : {}),
         fields: `nextPageToken,newStartPageToken,changes(fileId,removed,file(${ITEM_FIELDS},parents))`,
       },
       { timeout: METADATA_TIMEOUT_MS },

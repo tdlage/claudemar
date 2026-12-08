@@ -31,15 +31,15 @@ function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
-function StatusBadge({ folder }: { folder: DriveFolderLink }) {
-  if (folder.syncing) return <Badge variant="info">Syncing…</Badge>;
+function StatusBadge({ folder, busy }: { folder: DriveFolderLink; busy: boolean }) {
+  if (busy || folder.syncing) return <Badge variant="info">Syncing…</Badge>;
   if (folder.reauthRequired) return <Badge variant="warning">Reconnect required</Badge>;
   if (folder.status === "error") return <Badge variant="danger">Sync failed</Badge>;
   if (folder.status === "pending") return <Badge>Pending</Badge>;
   return <Badge variant="success">Synced</Badge>;
 }
 
-function FolderFiles({ basePath, folder }: { basePath: string; folder: DriveFolderLink }) {
+function FolderFiles({ basePath, folder, onFullSync }: { basePath: string; folder: DriveFolderLink; onFullSync: () => void }) {
   const { addToast } = useToast();
   const [data, setData] = useState<DriveFolderFiles | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,6 +108,17 @@ function FolderFiles({ basePath, folder }: { basePath: string; folder: DriveFold
           </ul>
         </details>
       )}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={onFullSync}
+          disabled={folder.syncing || folder.reauthRequired}
+          className="text-xs text-text-muted hover:text-accent transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          title="Checks every local file against Google Drive and retries the files that were not synced"
+        >
+          Full resync
+        </button>
+      </div>
       {preview && (
         <FilePreviewModal onClose={() => setPreview(null)} fileName={fileName(preview.path)} size={preview.size} url={downloadUrl(preview)} />
       )}
@@ -124,6 +135,7 @@ export function DriveFolders({ target, onChanged }: DriveFoldersProps) {
   const [removeTarget, setRemoveTarget] = useState<DriveFolderLink | null>(null);
   const [removing, setRemoving] = useState(false);
   const [changingAccess, setChangingAccess] = useState<string | null>(null);
+  const [requesting, setRequesting] = useState<ReadonlySet<string>>(new Set());
   const stopGrantListener = useRef<(() => void) | null>(null);
   const basePath = `${driveTargetPath(target)}/drive-folders`;
 
@@ -147,17 +159,19 @@ export function DriveFolders({ target, onChanged }: DriveFoldersProps) {
     onChanged();
   };
 
-  const syncNow = async (folder: DriveFolderLink) => {
-    try {
-      const updated = await api.post<DriveFolderLink>(`${basePath}/${folder.id}/sync`);
-      setState((previous) => previous && { ...previous, folders: previous.folders.map((f) => (f.id === updated.id ? updated : f)) });
-    } catch (err) {
-      addToast("error", errorMessage(err, "Failed to start sync"));
-    }
-  };
-
   const replaceFolder = (updated: DriveFolderLink) => {
     setState((previous) => previous && { ...previous, folders: previous.folders.map((f) => (f.id === updated.id ? updated : f)) });
+  };
+
+  const syncNow = async (folder: DriveFolderLink, full = false) => {
+    setRequesting((current) => new Set(current).add(folder.id));
+    try {
+      replaceFolder(await api.post<DriveFolderLink>(`${basePath}/${folder.id}/sync`, full ? { full: true } : undefined));
+    } catch (err) {
+      addToast("error", errorMessage(err, "Failed to sync"));
+    } finally {
+      setRequesting((current) => new Set([...current].filter((id) => id !== folder.id)));
+    }
   };
 
   const applyAccess = async (folder: DriveFolderLink, access: DriveAccess) => {
@@ -257,7 +271,7 @@ export function DriveFolders({ target, onChanged }: DriveFoldersProps) {
             <a href={folder.folderUrl} target="_blank" rel="noreferrer" className="text-sm text-accent hover:underline truncate" title="Open in Google Drive">
               {folder.folderName}
             </a>
-            <StatusBadge folder={folder} />
+            <StatusBadge folder={folder} busy={requesting.has(folder.id)} />
             {!folder.canManage && <Badge variant={folder.access === "write" ? "accent" : "default"}>{ACCESS_LABELS[folder.access]}</Badge>}
             <div className="ml-auto flex items-center gap-1 shrink-0">
               {folder.canManage && (
@@ -276,12 +290,12 @@ export function DriveFolders({ target, onChanged }: DriveFoldersProps) {
               <button
                 type="button"
                 onClick={() => syncNow(folder)}
-                disabled={folder.syncing || folder.reauthRequired}
+                disabled={requesting.has(folder.id) || folder.reauthRequired}
                 className={iconButton}
                 title="Sync now"
                 aria-label={`Sync ${folder.folderName} now`}
               >
-                <RefreshCw size={14} className={folder.syncing ? "animate-spin" : ""} />
+                <RefreshCw size={14} className={requesting.has(folder.id) || folder.syncing ? "animate-spin" : ""} />
               </button>
               {folder.canManage && (
                 <button
@@ -308,7 +322,7 @@ export function DriveFolders({ target, onChanged }: DriveFoldersProps) {
           {folder.message && (
             <p className={`text-xs ${folder.status === "error" ? "text-red-400" : "text-amber-400"}`}>{folder.message}</p>
           )}
-          {expanded === folder.id && <FolderFiles basePath={basePath} folder={folder} />}
+          {expanded === folder.id && <FolderFiles basePath={basePath} folder={folder} onFullSync={() => void syncNow(folder, true)} />}
         </Card>
       ))}
 

@@ -65,7 +65,7 @@ export interface DriveFolderLink {
 }
 
 export type SyncOutcome =
-  | { status: "ok"; message: string | null; folderName: string; fileCount: number; skippedCount: number; totalBytes: number; syncedAt: string }
+  | { status: "ok"; message: string | null; folderName: string; driveId: string | null; fileCount: number; skippedCount: number; totalBytes: number; syncedAt: string }
   | { status: "error"; message: string };
 
 interface AccountRow extends RowDataPacket {
@@ -281,6 +281,7 @@ class DriveStore {
     if (outcome.status === "ok") {
       Object.assign(folder, {
         folderName: outcome.folderName.slice(0, MAX_FOLDER_NAME_LENGTH),
+        driveId: outcome.driveId,
         fileCount: outcome.fileCount,
         skippedCount: outcome.skippedCount,
         totalBytes: outcome.totalBytes,
@@ -289,10 +290,11 @@ class DriveStore {
     }
     await execute(
       `UPDATE drive_folders
-       SET folder_name = ?, status = ?, message = ?, file_count = ?, skipped_count = ?, total_bytes = ?, last_synced_at = ?
+       SET folder_name = ?, drive_id = ?, status = ?, message = ?, file_count = ?, skipped_count = ?, total_bytes = ?, last_synced_at = ?
        WHERE id = ?`,
       [
         folder.folderName,
+        folder.driveId,
         folder.status,
         folder.message,
         folder.fileCount,

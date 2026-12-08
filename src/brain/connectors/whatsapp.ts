@@ -1,16 +1,16 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import { promisify } from "node:util";
 import { config } from "../../config.js";
-import { emitCanonicalEvent } from "../canonical.js";
+import { emitCanonicalEvent, isCanonicalEventSeen } from "../canonical.js";
 import { incrMetric } from "../redis.js";
 import { transcribeAudio } from "../../transcription.js";
 import { dayKeyInTz, hash8 } from "../text.js";
 import { brainSchedulers } from "../schedulers.js";
 import { brainSettings } from "../settings.js";
-import { emitStatusChanged } from "../events.js";
+import { emitActivity, emitBrainEvent, emitStatusChanged } from "../events.js";
 import { ADMIN_BRAIN, brainScope, isBrainOwnerId, perScope, userBrain, type BrainScope } from "../scope.js";
 import type { BrainConnectionIssue, BrainWhatsappChat, CanonicalEvent } from "../types.js";
 
@@ -18,25 +18,55 @@ const execFileAsync = promisify(execFile);
 
 const COMPOSE_SERVICE = "whatsapp-bridge";
 const COMPOSE_TIMEOUT_MS = 120_000;
+const BRIDGE_READY_TIMEOUT_MS = 30_000;
+const BRIDGE_MEDIA_DIR = "statics/media/";
+const MEDIA_DOWNLOAD_TIMEOUT_MS = 60_000;
 const WINDOW_CUT_HOURS = 4;
 const DEVICE_PREFIX = "claudemar-";
 const REGISTRY_PATH = resolve(config.dataPath, "brain-whatsapp-devices.json");
 const REGISTRY_SYNC_INTERVAL_MS = 30_000;
 const CHAT_PAGE_SIZE = 100;
 const MAX_CHAT_RESULTS = 300;
+const MESSAGE_PAGE_SIZE = 100;
+const WHATSAPP_RECOVERY_MAX_DAYS = 30;
 
 function authHeaders(): Record<string, string> {
   if (!config.whatsappBridgeAuth) return {};
   return { Authorization: `Basic ${Buffer.from(config.whatsappBridgeAuth).toString("base64")}` };
 }
 
+class WhatsappBridgeError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function bridgeErrorBody(text: string): { code: string; message: string } {
+  try {
+    const body = (JSON.parse(text) ?? {}) as Record<string, unknown>;
+    return {
+      code: typeof body.code === "string" ? body.code : "",
+      message: typeof body.message === "string" ? body.message.trim() : "",
+    };
+  } catch {
+    return { code: "", message: text.trim().slice(0, 300) };
+  }
+}
+
 async function rawFetch(path: string, init?: RequestInit): Promise<unknown> {
   const res = await fetch(`${config.whatsappBridgeUrl}${path}`, {
     ...init,
     headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
-    signal: AbortSignal.timeout(10_000),
+    signal: init?.signal ?? AbortSignal.timeout(10_000),
   });
-  if (!res.ok) throw new Error(`bridge ${path} respondeu HTTP ${res.status}`);
+  if (!res.ok) {
+    const { code, message } = bridgeErrorBody(await res.text().catch(() => ""));
+    throw new WhatsappBridgeError(res.status, code, `bridge ${path} respondeu HTTP ${res.status}${message ? `: ${message}` : ""}`);
+  }
   return res.json();
 }
 
@@ -254,6 +284,7 @@ export interface MappedWebhook {
   voiceNoteId: string | null;
   /** Identificadores da conversa (JID e LID, sem domínio) para conferir contra a seleção do dono. */
   chatIds: string[];
+  chatJid: string;
 }
 
 export function mapWebhookToEvent(body: unknown): MappedWebhook | null {
@@ -269,7 +300,7 @@ export function mapWebhookToEvent(body: unknown): MappedWebhook | null {
     pick(payload, ["chat_jid", "chat_id", "chat", "from", "remote_jid"]) ||
     pickNested(payload, ["key", "remoteJid"]);
   const senderJid =
-    pick(payload, ["sender_jid", "sender_id", "sender", "participant", "author"]) ||
+    pick(payload, ["sender_jid", "sender_id", "sender", "participant", "author", "from"]) ||
     pickNested(payload, ["sender", "jid"]) ||
     pickNested(payload, ["key", "participant"]) ||
     chatJid;
@@ -285,7 +316,7 @@ export function mapWebhookToEvent(body: unknown): MappedWebhook | null {
   const chatId = jidUser(chatJid);
   const chatLid = pick(payload, ["chat_lid"]);
   const pushName =
-    pick(payload, ["sender_display_name", "push_name", "pushname", "sender_name", "verified_name", "contact_name"]) ||
+    pick(payload, ["sender_display_name", "from_name", "push_name", "pushname", "sender_name", "verified_name", "contact_name"]) ||
     pickNested(payload, ["sender", "name"]);
   const chatName =
     pick(payload, ["chat_name", "group_name", "subject"]) ||
@@ -301,6 +332,7 @@ export function mapWebhookToEvent(body: unknown): MappedWebhook | null {
     kind === "audio" ||
     kind === "ptt" ||
     kind === "voice" ||
+    hasNested(payload, ["audio"]) ||
     hasNested(payload, ["message", "audioMessage"]);
 
   const event: CanonicalEvent = {
@@ -316,7 +348,7 @@ export function mapWebhookToEvent(body: unknown): MappedWebhook | null {
     attachments: [],
   };
   const chatIds = [chatId, chatLid ? jidUser(chatLid) : ""].filter(Boolean);
-  return { event, voiceNoteId: isAudio && !text && messageId ? messageId : null, chatIds };
+  return { event, voiceNoteId: isAudio && !text && messageId ? messageId : null, chatIds, chatJid };
 }
 
 /** No brain de um usuário só entram as conversas que ele escolheu sincronizar; sem seleção, nada entra. */
@@ -334,19 +366,42 @@ export function acceptsChat(scope: BrainScope, chatIds: string[]): boolean {
 const AUDIO_PLACEHOLDER = "[áudio sem transcrição]";
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
+/** Caminho de um arquivo baixado pelo bridge, só se estiver dentro do diretório de mídia dele. */
+export function bridgeMediaPath(filePath: string): string | null {
+  const normalized = posix.normalize(filePath.replace(/\\/g, "/"));
+  return normalized.startsWith(BRIDGE_MEDIA_DIR) ? normalized : null;
+}
+
+async function removeBridgeMedia(filePath: string): Promise<void> {
+  const path = bridgeMediaPath(filePath);
+  if (!path) throw new Error(`caminho de mídia fora de ${BRIDGE_MEDIA_DIR}: ${filePath}`);
+  await compose(["exec", "-T", COMPOSE_SERVICE, "rm", "-f", "--", path]);
+}
+
 /**
- * Baixa o áudio sob demanda só para transcrever e descarta os bytes: o bridge roda com
- * WHATSAPP_AUTO_DOWNLOAD_MEDIA=false justamente para não guardar mídia em disco.
+ * O bridge só baixa mídia gravando o arquivo no próprio disco; ele é lido para transcrever e apagado em
+ * seguida, porque o bridge roda com WHATSAPP_AUTO_DOWNLOAD_MEDIA=false justamente para não guardar mídia.
  */
-async function transcribeVoiceNote(scope: BrainScope, messageId: string): Promise<string | null> {
-  const device = whatsappDeviceOf(scope);
-  if (!config.openaiApiKey || !device) return null;
+async function transcribeVoiceNote(scope: BrainScope, messageId: string, chatJid: string): Promise<string | null> {
+  if (!config.openaiApiKey || !whatsappDeviceOf(scope)) return null;
+  let mediaPath = "";
   try {
-    const res = await fetch(`${config.whatsappBridgeUrl}/message/${encodeURIComponent(messageId)}/download`, {
-      headers: { ...authHeaders(), "X-Device-Id": device },
-      signal: AbortSignal.timeout(60_000),
+    const query = new URLSearchParams({ phone: chatJid });
+    const raw = await deviceFetch(scope, `/message/${encodeURIComponent(messageId)}/download?${query.toString()}`, {
+      signal: AbortSignal.timeout(MEDIA_DOWNLOAD_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`download respondeu HTTP ${res.status}`);
+    const media = ((raw as { results?: unknown } | undefined)?.results ?? {}) as Record<string, unknown>;
+    mediaPath = str(media, "file_path");
+    if (typeof media.file_size === "number" && media.file_size > MAX_AUDIO_BYTES) {
+      throw new Error(`áudio acima de ${MAX_AUDIO_BYTES} bytes`);
+    }
+    const fileUrl = str(media, "file_url");
+    if (!fileUrl) throw new Error("o bridge não informou a URL do áudio baixado");
+    const res = await fetch(fileUrl.replace(/^https?:\/\/[^/]+/, config.whatsappBridgeUrl), {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(MEDIA_DOWNLOAD_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`arquivo do áudio respondeu HTTP ${res.status}`);
     const buffer = Buffer.from(await res.arrayBuffer());
     if (buffer.length === 0) throw new Error("download vazio");
     if (buffer.length > MAX_AUDIO_BYTES) throw new Error(`áudio acima de ${MAX_AUDIO_BYTES} bytes`);
@@ -363,6 +418,15 @@ async function transcribeVoiceNote(scope: BrainScope, messageId: string): Promis
       err instanceof Error ? err.message : String(err),
     );
     return null;
+  } finally {
+    if (mediaPath) {
+      await removeBridgeMedia(mediaPath).catch((err: unknown) => {
+        console.error(
+          `[brain:${scope.owner}:whatsapp] falha ao apagar o áudio baixado no bridge:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      });
+    }
   }
 }
 
@@ -417,16 +481,29 @@ export async function handleWebhook(
     await incrMetric(scope, "whatsapp:not_selected");
     return "not_selected";
   }
-  const { event, voiceNoteId } = mapped;
-  if (voiceNoteId) {
-    const transcript = await transcribeVoiceNote(scope, voiceNoteId);
-    event.body_text = transcript
-      ? `[nota de voz transcrita]\n${transcript}`
-      : "[áudio — transcrição indisponível]";
-  }
-  const result = await emitCanonicalEvent(scope, event);
+  const result = mapped.voiceNoteId ? await emitVoiceNote(scope, mapped, mapped.voiceNoteId) : await emitCanonicalEvent(scope, mapped.event);
   if (result === "emitted") await incrMetric(scope, "events:whatsapp");
   return result;
+}
+
+const voiceNotesInFlight = new Map<string, Promise<"emitted" | "duplicate">>();
+
+/**
+ * A transcrição pode passar do timeout do webhook do bridge (10 s), que então reenvia a mesma mensagem:
+ * as repetições aguardam a transcrição em andamento ou, se ela já terminou, saem como duplicadas.
+ */
+function emitVoiceNote(scope: BrainScope, mapped: MappedWebhook, voiceNoteId: string): Promise<"emitted" | "duplicate"> {
+  const key = `${scope.owner}:${mapped.event.external_id}`;
+  const running = voiceNotesInFlight.get(key);
+  if (running) return running;
+  const job = (async (): Promise<"emitted" | "duplicate"> => {
+    if (await isCanonicalEventSeen(scope, mapped.event)) return "duplicate";
+    const transcript = await transcribeVoiceNote(scope, voiceNoteId, mapped.chatJid);
+    mapped.event.body_text = transcript ? `[nota de voz transcrita]\n${transcript}` : "[áudio — transcrição indisponível]";
+    return emitCanonicalEvent(scope, mapped.event);
+  })().finally(() => voiceNotesInFlight.delete(key));
+  voiceNotesInFlight.set(key, job);
+  return job;
 }
 
 export interface WhatsappBridgeStatus {
@@ -523,6 +600,16 @@ export async function whatsappQr(scope: BrainScope): Promise<{ dataUri: string }
     const mime = res.headers.get("content-type") ?? "image/png";
     return { dataUri: `data:${mime};base64,${buf.toString("base64")}` };
   } catch (err) {
+    if (err instanceof WhatsappBridgeError && err.code === "ALREADY_LOGGED_IN") {
+      return { error: "Este número já está conectado ao bridge — não há QR a gerar." };
+    }
+    if (err instanceof WhatsappBridgeError && err.code === "SESSION_SAVED_ERROR") {
+      return {
+        error: scope.isAdmin
+          ? 'O bridge guarda a sessão deste número, mas não consegue se conectar ao WhatsApp — enquanto a sessão existir não há QR a gerar. Se "docker logs claudemar-whatsapp" mostrar "Client outdated (405)", o WhatsApp passou a recusar a versão do bridge: atualize a imagem fixada no docker-compose.yml e use "Atualizar container".'
+          : "O bridge guarda a sessão do seu número, mas não consegue se conectar ao WhatsApp — avise o administrador.",
+      };
+    }
     return { error: err instanceof Error ? err.message : String(err) };
   }
 }
@@ -596,14 +683,203 @@ export async function listWhatsappChats(scope: BrainScope, search: string): Prom
     .slice(0, MAX_CHAT_RESULTS);
 }
 
+async function compose(args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync("docker", ["compose", ...args], {
+    cwd: config.installDir,
+    timeout: COMPOSE_TIMEOUT_MS,
+  });
+  return stdout.trim();
+}
+
+export interface WhatsappBridgeImage {
+  expected: string | null;
+  running: string | null;
+  outdated: boolean;
+}
+
+function composeContainers(output: string): Record<string, unknown>[] {
+  if (!output) return [];
+  const parsed: unknown = output.startsWith("[") ? JSON.parse(output) : output.split("\n").map((line) => JSON.parse(line));
+  return Array.isArray(parsed) ? parsed.map((item) => (item ?? {}) as Record<string, unknown>) : [];
+}
+
+/** Compara a imagem fixada no docker-compose.yml com a do container em execução. */
+export async function whatsappBridgeImage(): Promise<WhatsappBridgeImage> {
+  const [expected, containers] = await Promise.all([
+    compose(["config", "--images", COMPOSE_SERVICE]),
+    compose(["ps", "--all", "--format", "json", COMPOSE_SERVICE]).then(composeContainers),
+  ]);
+  const image = containers[0]?.Image;
+  const running = typeof image === "string" && image ? image : null;
+  return { expected: expected || null, running, outdated: Boolean(expected && running && expected !== running) };
+}
+
+async function waitForBridge(): Promise<void> {
+  const deadline = Date.now() + BRIDGE_READY_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (await rawFetch("/devices").then(() => true, () => false)) return;
+    await new Promise((resolveWait) => setTimeout(resolveWait, 1_000));
+  }
+}
+
+export interface WhatsappRecovery {
+  from: string;
+  to: string;
+  status: "running" | "done" | "error";
+  chats: number;
+  messages: number;
+  emitted: number;
+  duplicate: number;
+  notSelected: number;
+  error: string | null;
+  finishedAt: string | null;
+}
+
+const recoveryState = perScope((): { value: WhatsappRecovery | null } => ({ value: null }));
+
+export function whatsappRecovery(scope: BrainScope): WhatsappRecovery | null {
+  return recoveryState(scope).value;
+}
+
+/** O webhook identifica a conta pelo JID do número, sem o sufixo do aparelho. */
+async function accountJid(scope: BrainScope): Promise<string> {
+  const jid = deepFindString(await deviceFetch(scope, "/app/status"), (s) => /@s\.whatsapp\.net$/.test(s));
+  if (!jid) throw new Error("o número deste brain não está logado no bridge");
+  return `${jidUser(jid)}@s.whatsapp.net`;
+}
+
+async function chatsActiveSince(scope: BrainScope, fromMs: number): Promise<string[]> {
+  const jids: string[] = [];
+  for (let offset = 0; ; offset += CHAT_PAGE_SIZE) {
+    const page = listOf(await deviceFetch(scope, `/chats?limit=${CHAT_PAGE_SIZE}&offset=${offset}`));
+    for (const chat of page) {
+      const lastAt = Date.parse(str(chat, "last_message_time"));
+      const jid = str(chat, "jid");
+      if (jid && Number.isFinite(lastAt) && lastAt >= fromMs) jids.push(jid);
+    }
+    if (page.length < CHAT_PAGE_SIZE) return jids;
+  }
+}
+
+async function storedMessages(scope: BrainScope, jid: string, from: string, to: string): Promise<Record<string, unknown>[]> {
+  const messages: Record<string, unknown>[] = [];
+  for (let offset = 0; ; offset += MESSAGE_PAGE_SIZE) {
+    const query = new URLSearchParams({ start_time: from, end_time: to, limit: String(MESSAGE_PAGE_SIZE), offset: String(offset) });
+    const page = listOf(await deviceFetch(scope, `/chat/${encodeURIComponent(jid)}/messages?${query.toString()}`));
+    messages.push(...page);
+    if (page.length < MESSAGE_PAGE_SIZE) return messages;
+  }
+}
+
+/** Mensagem guardada no bridge no mesmo formato do webhook, para seguir pelo mesmo mapeamento e dedupe. */
+function storedMessageAsWebhook(account: string, message: Record<string, unknown>): WebhookRecord {
+  return {
+    event: "message",
+    device_id: account,
+    payload: {
+      id: str(message, "id"),
+      chat_jid: str(message, "chat_jid"),
+      sender_jid: str(message, "sender_jid"),
+      sender_display_name: str(message, "sender_display_name"),
+      body: str(message, "content"),
+      timestamp: str(message, "timestamp"),
+      media_type: str(message, "media_type"),
+    },
+  };
+}
+
+function publishRecovery(scope: BrainScope, recovery: WhatsappRecovery): void {
+  emitBrainEvent(scope, "whatsapp", { ...recovery });
+}
+
+async function runRecovery(scope: BrainScope, recovery: WhatsappRecovery, fromMs: number): Promise<void> {
+  try {
+    const account = await accountJid(scope);
+    const chats = await chatsActiveSince(scope, fromMs);
+    for (const jid of chats) {
+      const messages = await storedMessages(scope, jid, recovery.from, recovery.to);
+      let touched = false;
+      for (const message of messages) {
+        if (str(message, "media_type") === "call") continue;
+        const result = await handleWebhook(scope, storedMessageAsWebhook(account, message));
+        if (result === "ignored") continue;
+        touched = true;
+        recovery.messages += 1;
+        if (result === "emitted") recovery.emitted += 1;
+        else if (result === "duplicate") recovery.duplicate += 1;
+        else recovery.notSelected += 1;
+      }
+      if (touched) recovery.chats += 1;
+      publishRecovery(scope, recovery);
+    }
+    recovery.status = "done";
+  } catch (err) {
+    recovery.status = "error";
+    recovery.error = err instanceof Error ? err.message : String(err);
+    console.error(`[brain:${scope.owner}:whatsapp] falha ao recuperar mensagens:`, recovery.error);
+  }
+  recovery.finishedAt = new Date().toISOString();
+  publishRecovery(scope, recovery);
+  emitActivity(scope, {
+    kind: "connector",
+    label:
+      recovery.status === "done"
+        ? `whatsapp: recuperação lida — ${recovery.messages} mensagem(ns), ${recovery.emitted} nova(s)`
+        : `whatsapp: recuperação falhou — ${recovery.error}`,
+  });
+  if (recovery.emitted > 0) void brainSchedulers.runNow(scope, "ingest");
+}
+
+export type WhatsappRecoveryStart =
+  | { ok: true; recovery: WhatsappRecovery }
+  | { ok: false; status: 400 | 409; error: string };
+
+/**
+ * Relê do bridge as mensagens de um período que o webhook não entregou (bridge fora do ar, URL errada...).
+ * Passa pelo mesmo caminho do webhook: seleção de conversas, transcrição de áudio e dedupe.
+ */
+export function startWhatsappRecovery(scope: BrainScope, fromMs: number, toMs: number): WhatsappRecoveryStart {
+  if (!whatsappDeviceOf(scope)) return { ok: false, status: 400, error: "WhatsApp ainda não pareado neste brain" };
+  const to = Math.min(toMs, Date.now());
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= to) {
+    return { ok: false, status: 400, error: "período inválido: o início precisa ser anterior ao fim e ao momento atual" };
+  }
+  if (to - fromMs > WHATSAPP_RECOVERY_MAX_DAYS * 86_400_000) {
+    return { ok: false, status: 400, error: `o período não pode passar de ${WHATSAPP_RECOVERY_MAX_DAYS} dias` };
+  }
+  const state = recoveryState(scope);
+  if (state.value?.status === "running") return { ok: false, status: 409, error: "já há uma recuperação em andamento" };
+  const recovery: WhatsappRecovery = {
+    from: new Date(fromMs).toISOString(),
+    to: new Date(to).toISOString(),
+    status: "running",
+    chats: 0,
+    messages: 0,
+    emitted: 0,
+    duplicate: 0,
+    notSelected: 0,
+    error: null,
+    finishedAt: null,
+  };
+  state.value = recovery;
+  publishRecovery(scope, recovery);
+  void runRecovery(scope, recovery, fromMs);
+  return { ok: true, recovery: { ...recovery } };
+}
+
 let bridgeStarting: Promise<{ ok: boolean; error?: string }> | null = null;
 
+/** Sobe o container ou o recria quando a imagem fixada no docker-compose.yml mudou. */
 export function startWhatsappBridge(): Promise<{ ok: boolean; error?: string }> {
+  if (!config.whatsappBridgeAuth) {
+    return Promise.resolve({
+      ok: false,
+      error: "WHATSAPP_BRIDGE_AUTH (usuario:senha) não está definido — o bridge não sobe sem autenticação",
+    });
+  }
   if (!bridgeStarting) {
-    bridgeStarting = execFileAsync("docker", ["compose", "up", "-d", COMPOSE_SERVICE], {
-      cwd: config.installDir,
-      timeout: COMPOSE_TIMEOUT_MS,
-    })
+    bridgeStarting = compose(["up", "-d", COMPOSE_SERVICE])
+      .then(waitForBridge)
       .then(() => ({ ok: true }))
       .catch((err: unknown) => {
         const detail = err instanceof Error ? err.message : String(err);
