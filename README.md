@@ -49,6 +49,14 @@ curl -fsSL https://raw.githubusercontent.com/tdlage/claudemar/main/install.sh | 
 
 The installer handles everything: Node.js, cloning, building, `.env` setup, and systemd service (Linux) or run instructions (macOS).
 
+### Stopping and restarting the service
+
+Sessions run as the same system user as Claudemar, so a session's `pkill`/`killall`/`kill` could reach the service itself. To keep one project from taking the whole system down:
+
+- The process started by systemd is named `claudemar` (not `node …/dist/main.js`), so generic patterns such as `pkill -f dist/main.js` or `killall node` do not match it. Look for it with `pgrep -x claudemar`. Instances started by hand keep their original command line.
+- Under systemd, termination signals are obeyed only while systemd is stopping the unit. A direct `kill <pid>` or `systemctl kill claudemar` is logged, reported on Telegram and ignored. Use `sudo systemctl stop claudemar` or `sudo systemctl restart claudemar`; the stop still waits for running executions.
+- `SIGKILL` cannot be intercepted: the unit uses `Restart=always`, so the service comes back, but running executions are lost. Avoid running the dashboard on a port that projects commonly use for their own servers (such as 3000), since "free the port" commands kill whatever is listening on it.
+
 ## Manual Install
 
 ```bash

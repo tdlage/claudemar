@@ -23,7 +23,8 @@ npm run check:unused   # unused files, exports and dependencies across backend +
 
 ```
 src/                   # Backend
-  main.ts              # Entry point, wiring
+  main.ts              # Bootstrap: process title + shutdown signals, then loads app.ts
+  app.ts               # Application wiring and graceful shutdown
   bot.ts               # Telegram authentication, token and update commands
   commands.ts          # All /commands and callback handlers
   config.ts            # Environment config (frozen object)
@@ -60,6 +61,7 @@ install.sh             # Full installer (Node, repo, build, env, cron, systemd)
 - Production-ready only. No mocks, no hardcoded values
 - Provider resolution: model selection and persisted target/session preferences resolve a configured LLM profile and its Claude or Codex runtime. Codex reports tokens (no USD cost) and asks questions through `mcp__user_input__request_user_input`; Claude reports USD cost and uses `AskUserQuestion`. Both publish questions during execution and wait for the user's answers in the tool call before continuing
 - Agent instructions live in AGENTS.md (CLAUDE.md is legacy, auto-migrated on startup)
+- Termination signals: `main.ts` is a minimal bootstrap (names the systemd-started process `claudemar` and installs the signal handlers) that loads `app.ts`. Under systemd a SIGTERM/SIGINT/SIGHUP/SIGQUIT/SIGUSR2 only shuts the service down when the unit is being stopped (`service-signals.ts` asks systemd); anything else came from another process of the same user (a session's `pkill`/`kill`) and is ignored. An instance started by hand, even inside a session, is not the unit's MainPID and still obeys signals
 - NUNCA reiniciar o serviço local do claudemar (systemctl restart claudemar). O deploy e restart são feitos externamente
 
 ## Static Analysis

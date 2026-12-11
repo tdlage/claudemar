@@ -21,7 +21,8 @@ npm start              # production
 
 ```
 src/                   # Backend
-  main.ts              # Entry point, wiring
+  main.ts              # Bootstrap: process title + shutdown signals, then loads app.ts
+  app.ts               # Application wiring and graceful shutdown
   bot.ts               # Telegram bot setup, message handlers
   commands.ts          # All /commands and callback handlers
   config.ts            # Environment config (frozen object)
@@ -62,6 +63,7 @@ install.sh             # Full installer (Node, repo, build, env, cron, systemd)
 - Production-ready only. No mocks, no hardcoded values
 - The active LLM profile (`settingsManager.getActiveProfile().runtime`) picks the runtime: `claude` (Agent SDK; resolved model id comes from `system/init`) or `codex` (Codex SDK; GPT always via ChatGPT subscription, never API key). Agents run isolated; only the orchestrator on the claude runtime dispatches subagents
 - Agent instructions live in AGENTS.md (CLAUDE.md is legacy, auto-migrated on startup)
+- Termination signals: `main.ts` is a minimal bootstrap (names the systemd-started process `claudemar` and installs the signal handlers) that loads `app.ts`. Under systemd a SIGTERM/SIGINT/SIGHUP/SIGQUIT/SIGUSR2 only shuts the service down when the unit is being stopped (`service-signals.ts` asks systemd); anything else came from another process of the same user (a session's `pkill`/`kill`) and is ignored. An instance started by hand, even inside a session, is not the unit's MainPID and still obeys signals
 - NUNCA reiniciar o serviço local do claudemar (systemctl restart claudemar). O deploy e restart são feitos externamente
 
 ## Pre-existing Issues

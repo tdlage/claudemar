@@ -7,7 +7,7 @@ import { toQueueItemView } from "../queue-view.js";
 import { runProcessManager } from "../run-process-manager.js";
 import { resolveContext, hasProjectTab, type RequestContext } from "./middleware.js";
 import { tokenManager } from "./token-manager.js";
-import { startFileWatcher, stopFileWatcher } from "./file-watcher.js";
+import { startFileWatcher } from "./file-watcher.js";
 import { pipelineManager } from "../pipeline-manager.js";
 import { ciEventManager } from "../ci-events.js";
 import { brainEvents, type BrainOwnerEvent, type BrainOwnerEventName } from "../brain/events.js";
@@ -385,7 +385,4 @@ export function setupWebSocket(io: SocketServer): void {
   startFileWatcher((event, base, path) => {
     io.to("files").emit("file:changed", { event, base, path });
   });
-
-  process.on("SIGTERM", stopFileWatcher);
-  process.on("SIGINT", stopFileWatcher);
 }
