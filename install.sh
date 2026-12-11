@@ -779,6 +779,12 @@ SUDOERS
     success "nginx conf.d directory ensured"
 }
 
+raise_inotify_limits() {
+    local conf="/etc/sysctl.d/60-${SERVICE_NAME}-inotify.conf"
+    printf 'fs.inotify.max_user_watches=524288\nfs.inotify.max_user_instances=1024\n' | sudo tee "$conf" > /dev/null
+    sudo sysctl -p "$conf" > /dev/null
+}
+
 setup_systemd() {
     step 10 "Setting up systemd service"
 
@@ -819,7 +825,7 @@ Type=simple
 User=${service_user}
 WorkingDirectory=${INSTALL_DIR}
 ExecStart=${node_bin} ${INSTALL_DIR}/dist/main.js
-Restart=on-failure
+Restart=always
 RestartSec=10
 OOMPolicy=continue
 KillMode=mixed
@@ -841,6 +847,8 @@ WantedBy=multi-user.target
 EOF
 
     sudo systemctl daemon-reload
+
+    raise_inotify_limits
 
     if systemctl is-active --quiet "$SERVICE_NAME"; then
         info "Service already running, restarting..."

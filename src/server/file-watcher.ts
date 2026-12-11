@@ -15,6 +15,9 @@ interface WatchedBase {
   base: string;
 }
 
+const IGNORED_SEGMENTS =
+  /(^|\/)(node_modules|\.git|archived|dist|build|\.next|\.nuxt|\.turbo|\.cache|coverage|target|__pycache__|\.venv|venv|\.localfiles)(\/|$)/;
+
 let watcher: FSWatcher | null = null;
 
 function resolveBase(
@@ -46,7 +49,7 @@ export function startFileWatcher(callback: FileChangeCallback): void {
   ];
 
   watcher = watch(paths, {
-    ignored: [/node_modules/, /\.git/, /archived/, isDriveMirrorPath],
+    ignored: [IGNORED_SEGMENTS, isDriveMirrorPath],
     depth: 5,
     ignoreInitial: true,
     persistent: true,
@@ -79,6 +82,9 @@ export function startFileWatcher(callback: FileChangeCallback): void {
   watcher.on("change", (path) => handleEvent("change", path as string));
   watcher.on("add", (path) => handleEvent("add", path as string));
   watcher.on("unlink", (path) => handleEvent("unlink", path as string));
+  watcher.on("error", (err) => {
+    console.error("[file-watcher]", err instanceof Error ? err.message : err);
+  });
 }
 
 export function stopFileWatcher(): void {
