@@ -14,7 +14,7 @@ import { brainEvents, type BrainOwnerEvent, type BrainOwnerEventName } from "../
 import { connectionIssues, getBrainStatus, getTechnicalStatus } from "../brain/status.js";
 import { ADMIN_BRAIN, adminBrain, brainExists, isBrainOwnerId, userBrain, type BrainScope } from "../brain/scope.js";
 import { canAccessRunConfig } from "./run-config-access.js";
-import { canAccessExecution } from "./execution-access.js";
+import { canAccessExecution, canDriveExecution } from "./execution-access.js";
 import { sendToExecution } from "./execution-send.js";
 
 const RATE_LIMIT_WINDOW_MS = 1000;
@@ -107,7 +107,7 @@ export function setupWebSocket(io: SocketServer): void {
       socket.leave("files");
     });
 
-    const ownsExecution = (id: string): boolean => canAccess(id);
+    const ownsExecution = (id: string): boolean => canDriveExecution(getCtx(), executionManager.getExecution(id));
 
     socket.on("execution:answer", ({ execId, answer }: { execId: string; answer: string }) => {
       if (!ownsExecution(execId)) return;
@@ -125,7 +125,7 @@ export function setupWebSocket(io: SocketServer): void {
     });
 
     socket.on("execution:interrupt", ({ id }: { id: string }) => {
-      if (!ownsExecution(id)) return;
+      if (!canAccess(id)) return;
       executionManager.interrupt(id).catch(() => {});
     });
 

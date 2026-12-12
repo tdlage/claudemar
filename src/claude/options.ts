@@ -1,4 +1,4 @@
-import type { CanUseTool, Options } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, HookCallbackMatcher, Options } from "@anthropic-ai/claude-agent-sdk";
 import { applyProfile } from "../providers/llm.js";
 import { DEFAULT_PROJECT_MODEL, normalizeModel } from "../models-discovery.js";
 import { buildSystemAppend } from "../runtime/system-append.js";
@@ -34,6 +34,34 @@ export function isUltracode(effort: Effort | undefined): boolean {
   return effort === "ultracode";
 }
 
+// A conta Claude logada no servidor é do admin. Além dos conectores (mcp__claude_ai_*), estas tools nativas
+// alcançam a mesma conta: rotinas na nuvem (que usam os conectores), projetos, artifacts e notificações.
+const CLAUDE_ACCOUNT_TOOLS = ["RemoteTrigger", "Projects", "Artifact", "ClaudeDesign", "DesignSync", "PushNotification", "ReadNotifications"];
+const CLAUDE_ACCOUNT_TOOL_PATTERN = `mcp__claude_ai_.*|${CLAUDE_ACCOUNT_TOOLS.join("|")}`;
+const CLAUDE_ACCOUNT_TOOL_RE = new RegExp(`^(?:${CLAUDE_ACCOUNT_TOOL_PATTERN})$`);
+
+export function usesClaudeAccount(toolName: string): boolean {
+  return CLAUDE_ACCOUNT_TOOL_RE.test(toolName);
+}
+
+// Vale em qualquer modo de permissão, inclusive bypass, e não depende de o CLI respeitar o opt-out.
+function denyClaudeAccountTools(): HookCallbackMatcher {
+  return {
+    matcher: CLAUDE_ACCOUNT_TOOL_PATTERN,
+    onFailure: "block",
+    hooks: [async (input) => {
+      if (input.hook_event_name !== "PreToolUse" || !usesClaudeAccount(input.tool_name)) return {};
+      return {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: "Os conectores e recursos da conta claude.ai são exclusivos do administrador.",
+        },
+      };
+    }],
+  };
+}
+
 export interface BuildOptionsParams extends AgentSessionInit {
   abortController: AbortController;
   canUseTool: CanUseTool;
@@ -44,8 +72,8 @@ export function buildOptions(params: BuildOptionsParams): Options {
   delete env.CLAUDECODE;
   prependObscuraToPath(env);
   env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS = "1";
-  // Os conectores do claude.ai pertencem à conta Claude logada no servidor (a do admin).
-  if (requesterOf(params.username, params.userId).role !== "admin") env.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
+  const ownsClaudeAccount = requesterOf(params.username, params.userId).role === "admin";
+  if (!ownsClaudeAccount) env.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
 
   const permissionMode = resolveInitialPermissionMode(params);
   const effort = params.effort ?? "high";
@@ -70,6 +98,12 @@ export function buildOptions(params: BuildOptionsParams): Options {
       }],
     },
   };
+
+  if (!ownsClaudeAccount) {
+    options.settings = { disableClaudeAiConnectors: true };
+    options.disallowedTools = [...CLAUDE_ACCOUNT_TOOLS];
+    options.hooks = { ...options.hooks, PreToolUse: [denyClaudeAccountTools()] };
+  }
 
   if (params.additionalDirectories && params.additionalDirectories.length > 0) {
     options.additionalDirectories = params.additionalDirectories;

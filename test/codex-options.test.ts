@@ -82,18 +82,24 @@ test("bridgedMcpConfig aponta cada servidor para o host local com bearer token p
 });
 
 test("buildCodexConfig força login ChatGPT quando não há provedor customizado", () => {
-  const config = buildCodexConfig({ profile: codexProfile(), developerInstructions: "instr", mcpServers: {} });
+  const config = buildCodexConfig({ profile: codexProfile(), developerInstructions: "instr", mcpServers: {}, accountApps: true });
   assert.equal(config.forced_login_method, "chatgpt");
   assert.equal(config.developer_instructions, "instr");
   assert.equal(config.approval_policy, "never");
   assert.equal("model_provider" in config, false);
   assert.equal("mcp_servers" in config, false);
   assert.equal("model_context_window" in config, false);
+  assert.equal("features" in config, false);
+});
+
+test("buildCodexConfig desliga os apps da conta ChatGPT para quem não é o admin", () => {
+  const config = buildCodexConfig({ profile: codexProfile(), developerInstructions: "", mcpServers: {}, accountApps: false });
+  assert.deepEqual(config.features, { apps: false });
 });
 
 test("buildCodexConfig configura provedor OpenAI-compatible customizado, janela e MCPs", () => {
   const profile = { ...codexProfile(), label: "Custom", baseUrl: "https://api.custom.ai/v1", tokenEnv: "CUSTOM_KEY", autoCompactWindow: "128000" };
-  const config = buildCodexConfig({ profile, developerInstructions: "", mcpServers: { memory: { url: "http://127.0.0.1:1/memory" } } });
+  const config = buildCodexConfig({ profile, developerInstructions: "", mcpServers: { memory: { url: "http://127.0.0.1:1/memory" } }, accountApps: true });
   assert.equal("forced_login_method" in config, false);
   assert.equal(config.model_provider, "custom");
   assert.deepEqual(config.model_providers, { custom: { name: "Custom", base_url: "https://api.custom.ai/v1", wire_api: "responses", env_key: "CUSTOM_KEY" } });

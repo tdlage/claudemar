@@ -1,4 +1,5 @@
 import type { ExecutionInfo } from "../execution-manager.js";
+import { requesterOf } from "../requester.js";
 import type { RequestContext } from "./middleware.js";
 
 export function canAccessExecution(ctx: RequestContext | undefined, info: ExecutionInfo | undefined): boolean {
@@ -8,4 +9,18 @@ export function canAccessExecution(ctx: RequestContext | undefined, info: Execut
   if (info.targetType === "project") return ctx.projects.includes(info.targetName);
   if (info.targetType === "agent") return ctx.agents.includes(info.targetName);
   return false;
+}
+
+/**
+ * Enviar mensagem, responder pergunta ou aprovar tool faz a sessão agir com a identidade de quem a abriu
+ * (conectores do claude.ai, Second Brain, remetentes de e-mail). Ver a execução de um alvo compartilhado
+ * não basta: só o dono a comanda. Identidades sintéticas (pipeline, agendamento sem dono) não carregam
+ * dados de ninguém e seguem abertas a quem tem acesso ao alvo.
+ */
+export function canDriveExecution(ctx: RequestContext | undefined, info: ExecutionInfo | undefined): boolean {
+  if (!ctx || !info || !canAccessExecution(ctx, info)) return false;
+  if (ctx.role === "admin") return true;
+  const owner = requesterOf(info.username, info.userId);
+  if (owner.role === "admin") return false;
+  return owner.userId === null || owner.userId === ctx.userId;
 }

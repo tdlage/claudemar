@@ -6,7 +6,7 @@ import { Router } from "express";
 import { executionManager } from "../../execution-manager.js";
 import { EFFORTS, type Effort, type MessageBlock } from "../../runtime/types.js";
 import { MessageBlocksError, parseImageBlocks, withText } from "../../runtime/message-blocks.js";
-import { canAccessExecution } from "../execution-access.js";
+import { canAccessExecution, canDriveExecution } from "../execution-access.js";
 import { ExecutionSendError, sendToExecution } from "../execution-send.js";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { getAgentPaths } from "../../agents/manager.js";
@@ -429,8 +429,13 @@ executionsRouter.patch("/session/:targetType/:targetName/rename", async (req, re
 
 executionsRouter.post("/:id/messages", async (req, res) => {
   const id = String(req.params.id);
-  if (!canAccessExecution(req.ctx, executionManager.getExecution(id))) {
+  const execution = executionManager.getExecution(id);
+  if (!canAccessExecution(req.ctx, execution)) {
     res.status(404).json({ error: "Execução não encontrada." });
+    return;
+  }
+  if (!canDriveExecution(req.ctx, execution)) {
+    res.status(403).json({ error: "Esta execução é de outro usuário. Aguarde ela terminar para enviar o seu comando." });
     return;
   }
   try {
@@ -467,7 +472,7 @@ executionsRouter.post("/:id/answer", (req, res) => {
   }
 
   const pending = executionManager.getAllPendingQuestions().find((q) => q.execId === id);
-  if (pending && filterExecutionsByAccess([pending.info], req.ctx).length === 0) {
+  if (pending && !canDriveExecution(req.ctx, pending.info)) {
     res.status(403).json({ error: "Forbidden" });
     return;
   }
@@ -482,6 +487,6 @@ executionsRouter.post("/:id/answer", (req, res) => {
 
 executionsRouter.get("/pending-questions", (req, res) => {
   const questions = executionManager.getAllPendingQuestions()
-    .filter(({ info }) => filterExecutionsByAccess([info], req.ctx).length > 0);
+    .filter(({ info }) => canDriveExecution(req.ctx, info));
   res.json(questions);
 });

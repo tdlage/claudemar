@@ -120,6 +120,8 @@ export interface CodexConfigParams {
   profile: LlmProfile;
   developerInstructions: string;
   mcpServers: Record<string, CodexConfigObject>;
+  // Os apps/conectores do ChatGPT são da conta logada no servidor (a do admin), como os do claude.ai.
+  accountApps: boolean;
 }
 
 export function buildCodexConfig(params: CodexConfigParams): CodexConfigObject {
@@ -143,6 +145,8 @@ export function buildCodexConfig(params: CodexConfigParams): CodexConfigObject {
   if (Number.isFinite(window) && window > 0) config.model_context_window = window;
 
   if (Object.keys(params.mcpServers).length > 0) config.mcp_servers = params.mcpServers;
+
+  if (!params.accountApps) config.features = { apps: false };
 
   return config;
 }

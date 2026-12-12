@@ -1007,6 +1007,7 @@ export class ExecutionManager extends EventEmitter {
       pendingQuestion: null,
       planMode: e.planMode ?? false,
       username: e.username,
+      userId: e.userId,
       streamOffset: (e.output ?? "").length,
       effort: e.effort,
       effortAuto: e.effortAuto,

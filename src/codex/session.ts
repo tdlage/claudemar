@@ -9,6 +9,7 @@ import type { LlmProfile } from "../providers/llm.js";
 import { buildSystemAppend } from "../runtime/system-append.js";
 import { collectSessionMcpServers } from "../runtime/mcp-servers.js";
 import { resolveInitialPermissionMode } from "../runtime/permission-mode.js";
+import { requesterOf } from "../requester.js";
 import { BaseAgentSession, DEFAULT_CONTEXT_WINDOW, blocksToText, contextPercent } from "../runtime/base-session.js";
 import type { AgentSessionInit, Effort, MessageBlock, PendingPermission, UsageInfo } from "../runtime/types.js";
 import { bridgedMcpConfig, buildCodexConfig, buildCodexEnv, buildThreadOptions, splitMcpServers, type CodexConfigObject } from "./options.js";
@@ -119,6 +120,7 @@ export class CodexSession extends BaseAgentSession {
   private readonly mcpInstances: Record<string, McpServer>;
   private readonly externalMcp: Record<string, CodexConfigObject>;
   private readonly mcpToken: string;
+  private readonly accountApps: boolean;
   private currentPermissionMode: PermissionMode;
   private currentModel: string;
   private effort: Effort;
@@ -142,6 +144,7 @@ export class CodexSession extends BaseAgentSession {
     this.currentPermissionMode = resolveInitialPermissionMode(init);
     this.sessionId = init.resumeSessionId ?? "";
     this.developerInstructions = buildDeveloperInstructions(init);
+    this.accountApps = requesterOf(init.username, init.userId).role === "admin";
 
     const split = splitMcpServers(collectSessionMcpServers(init));
     for (const name of split.skipped) console.warn(`[codex] MCP "${name}" (SSE) não é suportado pelo Codex e foi ignorado.`);
@@ -224,6 +227,7 @@ export class CodexSession extends BaseAgentSession {
           profile: this.profile,
           developerInstructions: this.developerInstructions,
           mcpServers: { ...this.externalMcp, ...bridgedMcpConfig(urls) },
+          accountApps: this.accountApps,
         }),
       });
       const threadOptions = buildThreadOptions({
