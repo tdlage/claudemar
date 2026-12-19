@@ -122,3 +122,40 @@ test("identidades sintéticas seguem abertas a quem tem acesso ao alvo", () => {
   assert.equal(canDriveExecution(undefined, pipeline), false);
   assert.equal(canDriveExecution(ana, undefined), false);
 });
+
+for (const [label, identity] of [
+  ["um usuário", { username: "ana", userId: "u1" }],
+  ["o pipeline", { username: "pipeline:card-1" }],
+  ["um agendamento sem dono", { username: "schedule:abc" }],
+] as const) {
+  test(`${label} recebe os conectores e recursos claude.ai quando o alvo tem conta dedicada`, () => {
+    const options = buildOptions({
+      profile: defaultLlmProfiles()[0],
+      cwd: process.cwd(),
+      target: { targetType: "agent", targetName: "vendas" },
+      abortController: new AbortController(),
+      canUseTool: async (_tool, input) => ({ behavior: "allow", updatedInput: input }),
+      claudeAccount: { configDir: "/srv/contas/vendas", dedicated: true },
+      ...identity,
+    });
+    assert.notEqual(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+    assert.equal(options.settings, undefined);
+    assert.equal(options.disallowedTools, undefined);
+    assert.equal(options.hooks?.PreToolUse, undefined);
+  });
+
+  test(`${label} continua sem os conectores claude.ai numa conta do pool`, async () => {
+    const options = buildOptions({
+      profile: defaultLlmProfiles()[0],
+      cwd: process.cwd(),
+      target: { targetType: "agent", targetName: "vendas" },
+      abortController: new AbortController(),
+      canUseTool: async (_tool, input) => ({ behavior: "allow", updatedInput: input }),
+      claudeAccount: { configDir: null, dedicated: false },
+      ...identity,
+    });
+    assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+    assert.deepEqual(options.settings, { disableClaudeAiConnectors: true });
+    assert.equal(await preToolUseDecision(options, "mcp__claude_ai_Gmail__search_threads"), "deny");
+  });
+}

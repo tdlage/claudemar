@@ -30,4 +30,5 @@ export interface AgentResult {
   isError: boolean;
   errorMessages: string[];
   permissionDenials: PermissionDenial[];
+  limitReached?: boolean;
 }

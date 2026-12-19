@@ -1,8 +1,7 @@
 import { availableProfiles, refreshProviderCatalog } from "../../provider-catalog.js";
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { cpus, homedir } from "node:os";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { Router } from "express";
 import { config } from "../../config.js";
 import { requireAdmin } from "../middleware.js";
@@ -15,8 +14,7 @@ import { settingsManager } from "../../settings-manager.js";
 import { sessionNamesManager } from "../../session-names-manager.js";
 import { usersManager } from "../../users-manager.js";
 import { isNativeAnthropic } from "../../providers/llm.js";
-import { startClaudeLogin, completeClaudeLogin, getClaudeAuthStatus } from "../../claude/oauth-login.js";
-import { getLastAuthError, clearLastAuthError } from "../../claude/claude-auth-state.js";
+import { claudeAccounts } from "../../claude/accounts.js";
 import { cancelCodexLogin, codexLogout, getCodexAuthStatus, getCodexLoginState, startCodexDeviceLogin } from "../../codex/auth.js";
 import { clearLastCodexAuthError, getLastCodexAuthError } from "../../codex/codex-auth-state.js";
 import { fetchCodexUsage } from "../../codex/usage.js";
@@ -170,64 +168,14 @@ systemRouter.post("/update", async (_req, res) => {
   }
 });
 
-type UsageProvider = "anthropic" | "openai";
-
 interface UsageWindow {
   label: string;
   utilization: number;
   resetsAt: string | null;
 }
 
-interface TokenUsageData {
-  provider: UsageProvider;
-  windows: UsageWindow[];
-}
-
-const tokenUsageCache = new Map<UsageProvider, { data: TokenUsageData; fetchedAt: number }>();
-const TOKEN_USAGE_TTL = 60_000;
-
-function getClaudeAccessToken(): string | null {
-  const credPath = resolve(homedir(), ".claude", ".credentials.json");
-  if (!existsSync(credPath)) return null;
-  try {
-    const raw = JSON.parse(readFileSync(credPath, "utf-8"));
-    return raw?.claudeAiOauth?.accessToken || null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchAnthropicUsage(): Promise<TokenUsageData> {
-  const token = getClaudeAccessToken();
-  if (!token) throw new Error("No Claude credentials found");
-
-  const response = await fetch("https://api.anthropic.com/api/oauth/usage", {
-    headers: {
-      "Authorization": `Bearer ${token}`,
-      "anthropic-beta": "oauth-2025-04-20",
-      "User-Agent": "claudemar/1.0",
-    },
-  });
-
-  if (!response.ok) throw new Error(`Anthropic API returned ${response.status}`);
-
-  const json = await response.json() as Record<string, Record<string, unknown>>;
-  return {
-    provider: "anthropic",
-    windows: [
-      {
-        label: "5h",
-        utilization: (json.five_hour?.utilization as number) ?? 0,
-        resetsAt: (json.five_hour?.resets_at as string) ?? null,
-      },
-      {
-        label: "7d",
-        utilization: (json.seven_day?.utilization as number) ?? 0,
-        resetsAt: (json.seven_day?.resets_at as string) ?? null,
-      },
-    ],
-  };
-}
+const CODEX_USAGE_TTL = 60_000;
+let codexUsageCache: { windows: UsageWindow[]; fetchedAt: number } | null = null;
 
 function usageWindowLabel(minutes: number | null, index: number): string {
   if (minutes === 300) return "5h";
@@ -237,57 +185,26 @@ function usageWindowLabel(minutes: number | null, index: number): string {
   return index === 0 ? "Primary" : "Secondary";
 }
 
-async function fetchOpenAiUsage(): Promise<TokenUsageData> {
+async function fetchOpenAiUsage(): Promise<UsageWindow[]> {
   const windows = await fetchCodexUsage();
-  return {
-    provider: "openai",
-    windows: windows.map((window, index) => ({
-      label: usageWindowLabel(window.windowDurationMins, index),
-      utilization: window.usedPercent,
-      resetsAt: window.resetsAt ? new Date(window.resetsAt * 1_000).toISOString() : null,
-    })),
-  };
+  return windows.map((window, index) => ({
+    label: usageWindowLabel(window.windowDurationMins, index),
+    utilization: window.usedPercent,
+    resetsAt: window.resetsAt ? new Date(window.resetsAt * 1_000).toISOString() : null,
+  }));
 }
 
-systemRouter.get("/token-usage", async (req, res) => {
+systemRouter.get("/codex-usage", async (req, res) => {
   const force = req.query.force === "1";
-  const provider: UsageProvider = req.query.provider === "openai" ? "openai" : "anthropic";
-  const cached = tokenUsageCache.get(provider);
-  if (!force && cached && Date.now() - cached.fetchedAt < TOKEN_USAGE_TTL) {
-    res.json(cached.data);
+  if (!force && codexUsageCache && Date.now() - codexUsageCache.fetchedAt < CODEX_USAGE_TTL) {
+    res.json({ windows: codexUsageCache.windows });
     return;
   }
-
   try {
-    const data = provider === "openai" ? await fetchOpenAiUsage() : await fetchAnthropicUsage();
-    tokenUsageCache.set(provider, { data, fetchedAt: Date.now() });
-    res.json(data);
+    codexUsageCache = { windows: await fetchOpenAiUsage(), fetchedAt: Date.now() };
+    res.json({ windows: codexUsageCache.windows });
   } catch (err) {
     res.json({ error: err instanceof Error ? err.message : "Failed to fetch usage" });
-  }
-});
-
-systemRouter.get("/claude-auth", (_req, res) => {
-  res.json({ ...getClaudeAuthStatus(), authError: getLastAuthError() });
-});
-
-systemRouter.post("/claude-login/start", (_req, res) => {
-  try {
-    res.json(startClaudeLogin());
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Falha ao iniciar login" });
-  }
-});
-
-systemRouter.post("/claude-login/complete", async (req, res) => {
-  const code = typeof req.body?.code === "string" ? req.body.code : "";
-  try {
-    const result = await completeClaudeLogin(code);
-    clearLastAuthError();
-    tokenUsageCache.delete("anthropic");
-    res.json({ ok: true, ...result });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : "Falha ao concluir login" });
   }
 });
 
@@ -308,7 +225,7 @@ systemRouter.get("/codex-login/state", (_req, res) => {
   const state = getCodexLoginState();
   if (state.status === "done") {
     clearLastCodexAuthError();
-    tokenUsageCache.delete("openai");
+    codexUsageCache = null;
   }
   res.json(state);
 });
@@ -320,7 +237,7 @@ systemRouter.post("/codex-login/cancel", (_req, res) => {
 systemRouter.post("/codex-logout", async (_req, res) => {
   try {
     await codexLogout();
-    tokenUsageCache.delete("openai");
+    codexUsageCache = null;
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Falha ao desconectar" });
@@ -384,6 +301,7 @@ systemRouter.get("/changelog", (req, res) => {
 systemRouter.post("/reload-configs", async (_req, res) => {
   await runProcessManager.reload();
   settingsManager.reload();
+  claudeAccounts.reload();
   await sessionNamesManager.reload();
   await usersManager.reload();
   console.log("[system] All configs reloaded");

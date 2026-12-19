@@ -1,35 +1,58 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, ExternalLink, CheckCircle2, Loader2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { Modal } from "../shared/Modal";
 import { Button } from "../shared/Button";
+import type { ClaudeLoginResult } from "../../lib/types";
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  onDone?: () => void;
+  onDone?: (result: ClaudeLoginResult) => void;
+  account?: { id: string; label: string } | null;
+  personal?: boolean;
 }
 
-export function ClaudeLoginModal({ open, onClose, onDone }: Props) {
+const ADMIN_LOGIN_PATH = "/system/claude-accounts/login";
+const PERSONAL_LOGIN_PATH = "/claude-account/login";
+
+function doneMessage(result: ClaudeLoginResult, reconnecting: boolean, personal: boolean): string {
+  if (personal) return "Conta conectada. Suas execuções nos seus agentes já passam a usá-la.";
+  if (reconnecting) return "Reconectado. As próximas execuções já usam a nova sessão.";
+  if (result.existing) return `Essa conta já estava cadastrada como "${result.account.label}". A credencial foi atualizada.`;
+  return `Conta "${result.account.label}" adicionada ao pool compartilhado.`;
+}
+
+export function ClaudeLoginModal({ open, onClose, onDone, account, personal = false }: Props) {
   const [url, setUrl] = useState("");
+  const [loginId, setLoginId] = useState("");
   const [code, setCode] = useState("");
   const [loadingUrl, setLoadingUrl] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const pendingLogin = useRef("");
+  const accountId = account?.id ?? null;
+  const loginPath = personal ? PERSONAL_LOGIN_PATH : ADMIN_LOGIN_PATH;
 
   useEffect(() => {
     if (!open) {
-      setUrl(""); setCode(""); setError(null); setDone(false); setCopied(false);
+      if (pendingLogin.current) void api.post(`${loginPath}/cancel`, { loginId: pendingLogin.current }).catch(() => {});
+      pendingLogin.current = "";
+      setUrl(""); setLoginId(""); setCode(""); setError(null); setDone(null); setCopied(false);
       return;
     }
     setLoadingUrl(true);
-    api.post<{ url: string }>("/system/claude-login/start")
-      .then((r) => setUrl(r.url))
+    api.post<{ loginId: string; url: string }>(loginPath, personal ? {} : { accountId })
+      .then((r) => {
+        pendingLogin.current = r.loginId;
+        setLoginId(r.loginId);
+        setUrl(r.url);
+      })
       .catch((e) => setError(e instanceof Error ? e.message : "Falha ao gerar a URL"))
       .finally(() => setLoadingUrl(false));
-  }, [open]);
+  }, [open, accountId, loginPath, personal]);
 
   const copyUrl = async () => {
     try {
@@ -40,13 +63,14 @@ export function ClaudeLoginModal({ open, onClose, onDone }: Props) {
   };
 
   const complete = async () => {
-    if (!code.trim()) return;
+    if (!code.trim() || !loginId) return;
     setBusy(true); setError(null);
     try {
-      await api.post("/system/claude-login/complete", { code: code.trim() });
-      setDone(true);
-      onDone?.();
-      setTimeout(onClose, 1200);
+      const result = await api.post<ClaudeLoginResult>(`${loginPath}/complete`, { loginId, code: code.trim() });
+      pendingLogin.current = "";
+      setDone(doneMessage(result, Boolean(account), personal));
+      onDone?.(result);
+      setTimeout(onClose, 1800);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Falha ao concluir o login");
     } finally {
@@ -55,16 +79,16 @@ export function ClaudeLoginModal({ open, onClose, onDone }: Props) {
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Reconectar Claude (subscription)" size="lg">
+    <Modal open={open} onClose={onClose} title={personal ? "Conectar minha conta Claude" : account ? `Reconectar "${account.label}"` : "Adicionar conta Claude"} size="lg">
       {done ? (
         <div className="flex items-center gap-2 text-success text-sm py-4">
-          <CheckCircle2 size={18} /> Reconectado. As próximas execuções já usam a nova sessão.
+          <CheckCircle2 size={18} className="shrink-0" /> {done}
         </div>
       ) : (
         <div className="space-y-4 text-sm">
           <ol className="space-y-3 list-decimal list-inside text-text-secondary">
             <li>
-              Abra esta URL no seu navegador e faça login na sua conta Claude:
+              Abra esta URL no seu navegador e faça login {account && !personal ? "com a mesma conta Claude" : "na conta Claude que vai entrar no Claudemar"}:
               <div className="flex items-center gap-2 mt-1.5">
                 <input
                   readOnly
@@ -92,7 +116,10 @@ export function ClaudeLoginModal({ open, onClose, onDone }: Props) {
                 </a>
               </div>
             </li>
-            <li>Depois de autorizar, copie o <strong>código</strong> exibido e cole abaixo:</li>
+            <li>
+              Depois de autorizar, copie o <strong>código</strong> exibido e cole abaixo.
+              {(!account || personal) && " Se o navegador já estiver logado em outra conta, saia dela no claude.ai antes de abrir a URL."}
+            </li>
           </ol>
 
           <textarea
@@ -107,7 +134,7 @@ export function ClaudeLoginModal({ open, onClose, onDone }: Props) {
 
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="secondary" onClick={onClose}>Cancelar</Button>
-            <Button size="sm" variant="primary" disabled={busy || !code.trim()} onClick={complete}>
+            <Button size="sm" variant="primary" disabled={busy || !code.trim() || !loginId} onClick={complete}>
               {busy ? <Loader2 size={14} className="mr-1 animate-spin" /> : null}
               Concluir
             </Button>

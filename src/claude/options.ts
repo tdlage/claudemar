@@ -7,6 +7,7 @@ import { collectSessionMcpServers } from "../runtime/mcp-servers.js";
 import { resolveInitialPermissionMode } from "../runtime/permission-mode.js";
 import { prependObscuraToPath } from "../obscura/session.js";
 import { requesterOf } from "../requester.js";
+import { useClaudeAccountEnv } from "./config-dir.js";
 import type { AgentSessionInit, Effort } from "../runtime/types.js";
 
 export type SdkEffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
@@ -34,8 +35,10 @@ export function isUltracode(effort: Effort | undefined): boolean {
   return effort === "ultracode";
 }
 
-// A conta Claude logada no servidor é do admin. Além dos conectores (mcp__claude_ai_*), estas tools nativas
-// alcançam a mesma conta: rotinas na nuvem (que usam os conectores), projetos, artifacts e notificações.
+// As contas do pool são do admin; uma conta dedicada pertence aos projetos/agentes a que foi atribuída
+// e uma conta pessoal ao usuário dono, que é quem executa a sessão.
+// Além dos conectores (mcp__claude_ai_*), estas tools nativas alcançam a mesma conta: rotinas na nuvem
+// (que usam os conectores), projetos, artifacts e notificações.
 const CLAUDE_ACCOUNT_TOOLS = ["RemoteTrigger", "Projects", "Artifact", "ClaudeDesign", "DesignSync", "PushNotification", "ReadNotifications"];
 const CLAUDE_ACCOUNT_TOOL_PATTERN = `mcp__claude_ai_.*|${CLAUDE_ACCOUNT_TOOLS.join("|")}`;
 const CLAUDE_ACCOUNT_TOOL_RE = new RegExp(`^(?:${CLAUDE_ACCOUNT_TOOL_PATTERN})$`);
@@ -55,7 +58,7 @@ function denyClaudeAccountTools(): HookCallbackMatcher {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
           permissionDecision: "deny",
-          permissionDecisionReason: "Os conectores e recursos da conta claude.ai são exclusivos do administrador.",
+          permissionDecisionReason: "Os conectores e recursos da conta claude.ai do pool são exclusivos do administrador.",
         },
       };
     }],
@@ -70,9 +73,10 @@ export interface BuildOptionsParams extends AgentSessionInit {
 export function buildOptions(params: BuildOptionsParams): Options {
   const env = applyProfile(process.env, params.profile);
   delete env.CLAUDECODE;
+  if (params.claudeAccount) useClaudeAccountEnv(env, params.claudeAccount.configDir);
   prependObscuraToPath(env);
   env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS = "1";
-  const ownsClaudeAccount = requesterOf(params.username, params.userId).role === "admin";
+  const ownsClaudeAccount = requesterOf(params.username, params.userId).role === "admin" || params.claudeAccount?.dedicated === true;
   if (!ownsClaudeAccount) env.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
 
   const permissionMode = resolveInitialPermissionMode(params);

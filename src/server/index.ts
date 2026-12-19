@@ -29,6 +29,8 @@ import { brainMcpRoute } from "../brain/external-mcp.js";
 import { googleDrivePublicRouter, googleDriveRouter } from "./routes/google-drive.js";
 import { integrationsPublicRouter, integrationsRouter } from "./routes/integrations.js";
 import { gameRouter } from "./routes/game.js";
+import { claudeAccountsRouter } from "./routes/claude-accounts.js";
+import { personalClaudeAccountRouter } from "./routes/personal-claude-account.js";
 import { spanishRouter } from "./routes/spanish.js";
 import { INTEGRATIONS_API_PATH } from "../integrations/providers.js";
 import { PROMPT_BODY_LIMIT_BYTES } from "../runtime/message-blocks.js";
@@ -119,6 +121,8 @@ export function createDashboardServer() {
   app.use("/api/confidential-attachments", confidentialAttachmentsRouter);
   app.use("/api/prompt-attachments", promptAttachmentsRouter);
   app.use("/api/orchestrator", jsonParser, requireAdmin, orchestratorRouter);
+  app.use("/api/system/claude-accounts", jsonParser, requireAdmin, claudeAccountsRouter);
+  app.use("/api/claude-account", jsonParser, personalClaudeAccountRouter);
   app.use("/api/system", jsonParser, systemCatalogRouter);
   app.use("/api/system", jsonParser, requireAdmin, systemRouter);
   app.use("/api/run-configs", jsonParser, runConfigsRouter);

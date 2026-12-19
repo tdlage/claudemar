@@ -7,11 +7,12 @@ import {
   useContext,
 } from "react";
 import { NavLink, Link, useLocation } from "react-router-dom";
-import { LayoutDashboard, Crown, Brain, Bot, Folder, ScrollText, GitCommitHorizontal, Users, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ArrowUpRight, Star } from "lucide-react";
+import { LayoutDashboard, Crown, Brain, Bot, Folder, ScrollText, GitCommitHorizontal, Users, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ArrowUpRight, Star, KeyRound } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth, getMe } from "../../hooks/useAuth";
 import { SidebarGroups, type SidebarGroup } from "./SidebarGroups";
 import { TokenUsage } from "./TokenUsage";
+import { PersonalClaudeAccountModal } from "./PersonalClaudeAccountModal";
 import { useSocketEvent, useSocketRoom } from "../../hooks/useSocket";
 import type { AgentInfo, ProjectInfo, ExecutionInfo } from "../../lib/types";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
@@ -141,6 +142,7 @@ export function Sidebar() {
   const location = useLocation();
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [usageOpen, setUsageOpen] = useState(false);
+  const [claudeAccountOpen, setClaudeAccountOpen] = useState(false);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [targetStatus, setTargetStatus] = useState<TargetStatus>({});
   const pendingQuestions = usePendingQuestionTargets();
@@ -582,6 +584,17 @@ export function Sidebar() {
                 </span>
               </>
             )}
+            {me?.role === "user" && (
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setClaudeAccountOpen(true)}
+                aria-label="Minha conta Claude"
+                title="Minha conta Claude"
+              >
+                <KeyRound size={17} />
+              </button>
+            )}
             <button
               type="button"
               className="icon-button"
@@ -592,6 +605,9 @@ export function Sidebar() {
               <LogOut size={17} />
             </button>
           </div>
+          {me?.role === "user" && (
+            <PersonalClaudeAccountModal open={claudeAccountOpen} onClose={() => setClaudeAccountOpen(false)} />
+          )}
         </div>
       </aside>
     </>

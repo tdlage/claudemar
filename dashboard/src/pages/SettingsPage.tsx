@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Plus, Pencil, Trash2, X, Save, Send, Settings, KeyRound, Cpu, Fingerprint } from "lucide-react";
 import { api } from "../lib/api";
 import { OPEN_API_KEYS_EVENT } from "../components/layout/ApiKeysSetup";
-import { ClaudeAccountSection } from "../components/layout/ClaudeAccountSection";
+import { ClaudeAccountsSection } from "../components/layout/ClaudeAccountsSection";
 import { CodexAccountSection } from "../components/layout/CodexAccountSection";
 import { AutoEffortSection } from "../components/layout/AutoEffortSection";
 import { ObscuraSection } from "../components/layout/ObscuraSection";
@@ -325,7 +325,7 @@ export function SettingsPage() {
         <h1 className="text-lg font-semibold text-text-primary">Configurações</h1>
       </div>
 
-      <ClaudeAccountSection />
+      <ClaudeAccountsSection />
 
       <CodexAccountSection />
 
@@ -334,7 +334,7 @@ export function SettingsPage() {
           <Cpu size={14} className="text-text-muted" /> Provedores de LLM
         </h2>
         <p className="text-sm text-text-muted">
-          Cada perfil define o runtime das execuções — <strong>Claude Agent SDK</strong> para APIs compatíveis com a Anthropic ou <strong>Codex SDK</strong> para os modelos OpenAI — além do endpoint, do token e dos modelos. Todos os perfis autenticados ficam disponíveis. Escolha o modelo no terminal do projeto ou do agente para definir o provider de cada execução. Com a Base URL vazia, o runtime Claude usa a subscription do Claude e o runtime Codex usa a assinatura do ChatGPT (conta acima). As chaves dos demais provedores ficam em <strong>Chaves de API</strong>.
+          Cada perfil define o runtime das execuções — <strong>Claude Agent SDK</strong> para APIs compatíveis com a Anthropic ou <strong>Codex SDK</strong> para os modelos OpenAI — além do endpoint, do token e dos modelos. Todos os perfis autenticados ficam disponíveis. Escolha o modelo no terminal do projeto ou do agente para definir o provider de cada execução. Com a Base URL vazia, o runtime Claude usa as contas Claude (subscription) acima, conforme o pool ou a conta dedicada de cada projeto ou agente, e o runtime Codex usa a assinatura do ChatGPT. As chaves dos demais provedores ficam em <strong>Chaves de API</strong>.
         </p>
 
         <div className="space-y-2">

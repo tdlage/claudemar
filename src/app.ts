@@ -25,7 +25,7 @@ import { sweepExpiredPromptAttachments } from "./prompt-attachments.js";
 import { runPipelineMigrations } from "./pipeline-migration.js";
 import { runDataMigrations } from "./data-migration.js";
 import { initPipelineRunner } from "./pipeline-runner.js";
-import { initClaudeAuthWatch } from "./claude/claude-auth-state.js";
+import { initClaudeAccountWatch } from "./claude/account-watch.js";
 import { ensureMemoryReady } from "./memory/session-memory.js";
 import { brainInit, brainShutdown } from "./brain/index.js";
 import { driveStore } from "./google-drive/store.js";
@@ -82,7 +82,7 @@ await sessionNamesManager.initialize();
 await commandQueue.initialize();
 await runProcessManager.initialize();
 await executionManager.loadRecent();
-initClaudeAuthWatch();
+initClaudeAccountWatch();
 await initPipelineRunner().catch((err) => {
   console.error("[pipeline] Runner init failed:", err instanceof Error ? err.message : String(err));
 });

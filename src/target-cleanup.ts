@@ -19,6 +19,7 @@ import { purgePromptAttachments } from "./prompt-attachments.js";
 import { purgeTargetDriveFolders } from "./google-drive/service.js";
 import { purgeAgentIntegrations } from "./integrations/service.js";
 import { purgeAgentFavorites } from "./agents/favorites.js";
+import { claudeAccounts } from "./claude/accounts.js";
 
 async function purgeBrainTarget(target: { kind: "project" | "agent"; name: string }): Promise<void> {
   await purgeTargetEverywhere(target).catch((err) => {
@@ -73,6 +74,7 @@ export async function purgeProjectData(projectName: string): Promise<void> {
 
   await rm(hiddenReposPath(resolve(config.projectsPath, projectName)), { recursive: true, force: true });
   targetModelSettings.set("project", projectName);
+  claudeAccounts.removeTarget("project", projectName);
   projectSettingsManager.removeProject(projectName);
   await rm(resolve(REPO_WORKTREES_ROOT, projectName), { recursive: true, force: true });
   await deleteMemoryForTarget({ targetType: "project", targetName: projectName });
@@ -81,6 +83,7 @@ export async function purgeProjectData(projectName: string): Promise<void> {
 
 export async function purgeAgentData(agentName: string): Promise<void> {
   targetModelSettings.set("agent", agentName);
+  claudeAccounts.removeTarget("agent", agentName);
   cancelActiveExecutions("agent", agentName);
   await commandQueue.removeByTarget("agent", agentName);
 

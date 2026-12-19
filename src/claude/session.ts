@@ -87,6 +87,7 @@ export class ClaudeSession extends BaseAgentSession {
   private executionMessageIds = new Set<string>();
   private turnPrompts: string[] = [];
   private interrupted = false;
+  private limitReached = false;
   private pendingTasksGraceMs: number;
   private pendingTasksTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -251,6 +252,7 @@ export class ClaudeSession extends BaseAgentSession {
     this.turnPrompts = [];
     this.pendingResult = null;
     this.interrupted = false;
+    this.limitReached = false;
   }
 
   private settleTurn(result: AgentResult): void {
@@ -279,6 +281,10 @@ export class ClaudeSession extends BaseAgentSession {
         break;
       case "result":
         this.handleResult(message);
+        break;
+      case "rate_limit_event":
+        if (message.rate_limit_info.status === "rejected") this.limitReached = true;
+        this.emit("rateLimit", message.rate_limit_info);
         break;
       default:
         break;
@@ -407,6 +413,7 @@ export class ClaudeSession extends BaseAgentSession {
   }
 
   private handleAssistant(message: Extract<SDKMessage, { type: "assistant" }>): void {
+    if (message.error === "rate_limit") this.limitReached = true;
     const content = (message.message as { content?: unknown[] }).content;
     if (!Array.isArray(content)) return;
 
@@ -473,6 +480,7 @@ export class ClaudeSession extends BaseAgentSession {
         ? [message.result?.trim() || `A API do Claude retornou um erro${message.api_error_status ? ` (HTTP ${message.api_error_status})` : ""}, sem detalhes.`]
         : [];
 
+    const apiErrorStatus = message.subtype === "success" ? message.api_error_status : undefined;
     const result: AgentResult = {
       output: output || turnText,
       sessionId: message.session_id || this.sessionId,
@@ -482,6 +490,7 @@ export class ClaudeSession extends BaseAgentSession {
       isError,
       errorMessages,
       permissionDenials: denials,
+      limitReached: isError && (this.limitReached || apiErrorStatus === 429),
     };
 
     this.ingestResult(result);

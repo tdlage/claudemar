@@ -6,6 +6,8 @@ import { purgeOwnerFavorites } from "../../agents/favorites.js";
 import { purgeGameProgress } from "../../game/store.js";
 import { deleteUserBrain } from "../../brain/index.js";
 import type { DriveTarget } from "../../google-drive/store.js";
+import { claudeAccounts } from "../../claude/accounts.js";
+import { executionManager } from "../../execution-manager.js";
 
 export const usersRouter = Router();
 
@@ -75,6 +77,11 @@ usersRouter.delete("/:id", async (req, res) => {
   await purgeIntegrationOwner(req.params.id);
   await purgeOwnerFavorites(req.params.id);
   await purgeGameProgress(req.params.id);
+  const personal = claudeAccounts.personalOf(req.params.id);
+  if (personal) {
+    claudeAccounts.remove(personal.id, true);
+    executionManager.releaseClaudeAccount(personal.id);
+  }
   await deleteUserBrain(req.params.id).catch((err) => {
     console.error(`[users] brain do usuário ${req.params.id} não foi removido por completo:`, err instanceof Error ? err.message : String(err));
   });

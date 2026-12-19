@@ -27,11 +27,13 @@ import { sessionNamesManager } from "./session-names-manager.js";
 import { sessionFileExists } from "./session-validator.js";
 import { query } from "./database.js";
 import type { RowDataPacket } from "mysql2/promise";
-import type { AgentRuntime, LlmProfile } from "./providers/llm.js";
+import { isNativeAnthropic, type AgentRuntime, type LlmProfile } from "./providers/llm.js";
+import { claudeAccounts, type ClaudeAccount, type ClaudeRateLimit } from "./claude/accounts.js";
 import { effortForModel } from "./model-effort.js";
 import { emailAccessFor } from "./email-mcp.js";
 import { emailSettingsManager } from "./email-settings-manager.js";
 import { requesterOf } from "./requester.js";
+import { usersManager } from "./users-manager.js";
 import { sessionBrain } from "./runtime/session-brain.js";
 
 export type ExecutionSource = "telegram" | "web" | "schedule" | "pipeline";
@@ -51,6 +53,7 @@ export interface ExecutionInfo {
   slashCommands?: string[];
   providerId?: string;
   modelSelection?: string;
+  claudeAccountId?: string;
   username?: string;
   userId?: string;
   prompt: string;
@@ -100,6 +103,8 @@ export interface StartExecutionOpts {
   // Continuações internas de um trabalho já em curso (retry de resume, resposta de pergunta)
   // podem iniciar mesmo com o dreno de restart ativo — são a mesma execução lógica.
   continueDuringDrain?: boolean;
+  // Contas do pool que já atingiram o limite nesta execução lógica.
+  excludeClaudeAccounts?: string[];
 }
 
 const MAX_RECENT = 100;
@@ -150,6 +155,7 @@ interface ActiveEntry {
   timeoutRemainingMs?: number;
   timedOut?: boolean;
   userInterrupted?: boolean;
+  toolUsed?: boolean;
 }
 
 export class ExecutionManager extends EventEmitter {
@@ -157,6 +163,8 @@ export class ExecutionManager extends EventEmitter {
   private sessionDirectories = new Map<string, string>();
   private sessionKnowledge = new Map<string, string>();
   private sessionProfiles = new Map<string, string>();
+  private sessionAccounts = new Map<string, string | null>();
+  private sessionDedicatedAccounts = new Map<string, boolean>();
   private active = new Map<string, ActiveEntry>();
   private draining = false;
   private recent: ExecutionInfo[] = [];
@@ -354,7 +362,7 @@ export class ExecutionManager extends EventEmitter {
     return undefined;
   }
 
-  private getOrCreateSession(opts: StartExecutionOpts, sessionKey: string, resumeId: string | undefined, model: string, profile: LlmProfile): { session: AgentSession; isNew: boolean } {
+  private getOrCreateSession(opts: StartExecutionOpts, sessionKey: string, resumeId: string | undefined, model: string, profile: LlmProfile, claudeAccount: ClaudeAccount | null): { session: AgentSession; isNew: boolean } {
     const existing = this.sessions.get(sessionKey);
     const skipIsolationInstruction = opts.skipIsolationInstruction === true && opts.username === "admin";
     const isolationChanged = (this.sessionIsolation.get(sessionKey) ?? false) !== skipIsolationInstruction;
@@ -370,10 +378,12 @@ export class ExecutionManager extends EventEmitter {
       const resumeChanged = Boolean(resumeId) && resumeId !== existing.getSessionId();
       const llmChanged = this.sessionGen.get(sessionKey) !== this.llmConfigGen;
       const modelChanged = model !== existing.getRequestedModel() || this.sessionProfiles.get(sessionKey) !== profile.id;
+      const accountChanged = (this.sessionAccounts.get(sessionKey) ?? null) !== (claudeAccount?.id ?? null)
+        || (this.sessionDedicatedAccounts.get(sessionKey) ?? false) !== (claudeAccount !== null && claudeAccount.mode !== "pool");
       // Per-call MCP servers/skills (ex.: pipeline) só se aplicam na criação da sessão; se um caller
       // não-agent traz extraMcpServers, recria para não herdar o MCP/skill da etapa anterior.
       const mcpChanged = opts.targetType !== "agent" && opts.extraMcpServers !== undefined;
-      if (!opts.taskMode && existing.isAlive() && !planChanged && !agentChanged && !schedulerChanged && !resumeChanged && !llmChanged && !modelChanged && !mcpChanged && !isolationChanged && !directoriesChanged && !knowledgeChanged) {
+      if (!opts.taskMode && existing.isAlive() && !planChanged && !agentChanged && !schedulerChanged && !resumeChanged && !llmChanged && !modelChanged && !accountChanged && !mcpChanged && !isolationChanged && !directoriesChanged && !knowledgeChanged) {
         return { session: existing, isNew: false };
       }
       this.retireSession(existing);
@@ -384,6 +394,7 @@ export class ExecutionManager extends EventEmitter {
     const session = createAgentSession({
       taskMode: opts.taskMode,
       profile,
+      claudeAccount: claudeAccount ? { configDir: claudeAccounts.prepareConfigDir(claudeAccount), dedicated: claudeAccount.mode !== "pool" } : undefined,
       cwd: opts.cwd,
       model,
       target: { targetType: opts.targetType, targetName: opts.targetName },
@@ -409,6 +420,8 @@ export class ExecutionManager extends EventEmitter {
     });
     this.sessions.set(sessionKey, session);
     this.sessionProfiles.set(sessionKey, profile.id);
+    this.sessionAccounts.set(sessionKey, claudeAccount?.id ?? null);
+    this.sessionDedicatedAccounts.set(sessionKey, claudeAccount !== null && claudeAccount.mode !== "pool");
     this.sessionIsolation.set(sessionKey, skipIsolationInstruction);
     this.sessionDirectories.set(sessionKey, directoriesKey);
     this.sessionKnowledge.set(sessionKey, knowledgeKey);
@@ -446,6 +459,32 @@ export class ExecutionManager extends EventEmitter {
     this.llmConfigGen++;
   }
 
+  releaseClaudeAccount(accountId: string): void {
+    for (const [sessionKey, boundAccount] of this.sessionAccounts) {
+      if (boundAccount !== accountId) continue;
+      this.dropSession(sessionKey);
+      this.sessionAccounts.delete(sessionKey);
+      this.sessionDedicatedAccounts.delete(sessionKey);
+    }
+  }
+
+  // Só o perfil Anthropic nativo usa conta Claude; uma sessão viva mantém a sua conta enquanto
+  // ela seguir elegível, preservando o processo e o cache de prompt.
+  private selectClaudeAccount(opts: StartExecutionOpts, profile: LlmProfile, sessionKey: string): ClaudeAccount | null {
+    if (opts.taskMode || !isNativeAnthropic(profile)) return null;
+    const preferredId = this.sessions.get(sessionKey)?.isAlive() ? this.sessionAccounts.get(sessionKey) ?? undefined : undefined;
+    return claudeAccounts.resolveForSession(
+      { type: opts.targetType, name: opts.targetName },
+      { profile, preferredId, exclude: opts.excludeClaudeAccounts, personalOwner: this.personalAccountOwner(opts) },
+    );
+  }
+
+  // A conta pessoal vale quando o próprio usuário (ou um agendamento dele) roda um agente a que tem acesso.
+  private personalAccountOwner(opts: StartExecutionOpts): string | undefined {
+    if (opts.targetType !== "agent" || !opts.userId) return undefined;
+    return usersManager.get(opts.userId)?.agents.includes(opts.targetName) ? opts.userId : undefined;
+  }
+
   // Trava de restart: com o dreno ativo nenhuma execução nova inicia (rotas/fila/pipeline
   // retêm ou rejeitam trabalho novo), então o conjunto ativo só esvazia — o restartService
   // pode reiniciar com segurança quando getActiveExecutions() chegar a zero.
@@ -466,6 +505,8 @@ export class ExecutionManager extends EventEmitter {
     const id = randomUUID();
     const { profile, model, selection } = resolveTargetModel(requested.targetType, requested.targetName, requested.model);
     const opts: StartExecutionOpts = { ...requested, effort: effortForModel(model, requested.effort) };
+    const sessionKey = this.userTargetKey(opts.targetType, opts.targetName, opts.username);
+    const claudeAccount = this.selectClaudeAccount(opts, profile, sessionKey);
     const info: ExecutionInfo = {
       id,
       source: opts.source,
@@ -476,6 +517,7 @@ export class ExecutionManager extends EventEmitter {
       runtime: profile.runtime,
       providerId: profile.id,
       modelSelection: selection,
+      claudeAccountId: claudeAccount?.id,
       username: opts.username,
       userId: opts.userId,
       prompt: opts.prompt,
@@ -494,7 +536,6 @@ export class ExecutionManager extends EventEmitter {
       effortAuto: opts.effort ? opts.effortAuto === true : undefined,
     };
 
-    const sessionKey = this.userTargetKey(opts.targetType, opts.targetName, opts.username);
     let resumeId = opts.noResume
       ? undefined
       : opts.resumeSessionId === null
@@ -519,10 +560,11 @@ export class ExecutionManager extends EventEmitter {
 
     info.resumeSessionId = resumeId ?? null;
 
-    const { session, isNew } = this.getOrCreateSession(opts, sessionKey, resumeId, model, profile);
+    const { session, isNew } = this.getOrCreateSession(opts, sessionKey, resumeId, model, profile, claudeAccount);
 
     const entry: ActiveEntry = { info, session, opts, sessionKey };
     this.active.set(id, entry);
+    if (claudeAccount) claudeAccounts.beginUse(claudeAccount.id);
 
     this.wireSession(entry);
 
@@ -584,6 +626,7 @@ export class ExecutionManager extends EventEmitter {
     };
     const onThinking = (chunk: string) => this.emit("thinking", info.id, chunk);
     const onToolUse = (name: string, toolInput: Record<string, unknown>) => {
+      entry.toolUsed = true;
       const formatted = formatToolUse(name, toolInput);
       const offset = info.streamOffset;
       info.streamOffset += formatted.length;
@@ -615,6 +658,9 @@ export class ExecutionManager extends EventEmitter {
       }
     };
     const onUsage = (u: UsageInfo) => this.emit("usage", info.id, u.costUsd, u.tokens, u.contextPct);
+    const onRateLimit = (rateLimit: ClaudeRateLimit) => {
+      if (info.claudeAccountId) claudeAccounts.recordRateLimit(info.claudeAccountId, rateLimit);
+    };
     const onCompact = (trigger: string) => this.emit("compact", info.id, trigger);
     const onCheckpoint = (uuid: string) => this.emit("checkpoint", info.id, uuid);
     const onMode = (mode: PermissionMode) => this.emit("mode", info.id, mode);
@@ -655,6 +701,7 @@ export class ExecutionManager extends EventEmitter {
     session.on("permission", onPermission);
     session.on("task", onTask);
     session.on("usage", onUsage);
+    session.on("rateLimit", onRateLimit);
     session.on("compact", onCompact);
     session.on("checkpoint", onCheckpoint);
     session.on("mode", onMode);
@@ -671,6 +718,7 @@ export class ExecutionManager extends EventEmitter {
       session.off("permission", onPermission);
       session.off("task", onTask);
       session.off("usage", onUsage);
+      session.off("rateLimit", onRateLimit);
       session.off("compact", onCompact);
       session.off("checkpoint", onCheckpoint);
       session.off("mode", onMode);
@@ -711,6 +759,8 @@ export class ExecutionManager extends EventEmitter {
         return;
       }
     }
+
+    if (result.isError && result.limitReached && !entry.userInterrupted && !entry.timedOut && this.retryOnAnotherPoolAccount(entry, result)) return;
 
     if (result.isError) {
       const cancelled = Boolean(entry.userInterrupted);
@@ -760,6 +810,36 @@ export class ExecutionManager extends EventEmitter {
     if (info.pendingQuestion) this.emit("question", info.id, info);
 
     appendHistory(buildHistoryEntry(info, { costUsd: result.costUsd, totalTokens: result.totalTokens, durationMs: result.durationMs }));
+  }
+
+  // Conta do pool no limite antes de qualquer ferramenta rodar: a mesma mensagem segue numa conta
+  // livre do pool, retomando a conversa pelo histórico de sessões compartilhado entre as contas.
+  private retryOnAnotherPoolAccount(entry: ActiveEntry, result: AgentResult): boolean {
+    const { info, opts } = entry;
+    const accountId = info.claudeAccountId;
+    if (!accountId || entry.toolUsed || !claudeAccounts.isPoolAccount(accountId)) return false;
+    const exclude = [...(opts.excludeClaudeAccounts ?? []), accountId];
+    if (!claudeAccounts.hasOpenPoolAccount(exclude)) return false;
+
+    const label = claudeAccounts.get(accountId)?.label ?? accountId;
+    console.log(`[execution] Conta Claude "${label}" no limite de uso em ${opts.targetType}:${opts.targetName}; repetindo em outra conta do pool`);
+    this.dropSession(entry.sessionKey);
+    this.finalize(entry);
+    info.status = "error";
+    info.completedAt = new Date();
+    info.error = `A conta Claude "${label}" atingiu o limite de uso. Repetindo em outra conta do pool...`;
+    info.result = result;
+    this.emit("error", info.id, info, info.error);
+
+    try {
+      this.startExecution({ ...opts, model: info.modelSelection ?? opts.model, excludeClaudeAccounts: exclude, continueDuringDrain: true });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      console.error(`[execution] Não foi possível repetir em outra conta do pool: ${reason}`);
+      info.error = `${result.errorMessages.join("; ") || "Limite de uso atingido."} Não foi possível repetir em outra conta do pool: ${reason}`;
+      appendHistory(buildHistoryEntry(info, { costUsd: result.costUsd, totalTokens: result.totalTokens, durationMs: result.durationMs }));
+    }
+    return true;
   }
 
   private handleFailure(entry: ActiveEntry, message: string): void {
@@ -1024,6 +1104,7 @@ export class ExecutionManager extends EventEmitter {
     if (!this.active.has(entry.info.id)) return;
     if (entry.timer) clearTimeout(entry.timer);
     this.active.delete(entry.info.id);
+    if (entry.info.claudeAccountId) claudeAccounts.endUse(entry.info.claudeAccountId);
     entry.detach?.();
     if (this.retiredSessions.has(entry.session) && !this.sessionHasActive(entry.session)) {
       this.retiredSessions.delete(entry.session);

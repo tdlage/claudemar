@@ -30,7 +30,7 @@ src/                   # Backend
   executor.ts          # Claude Agent SDK runner, output formatting
   providers/           # LLM profiles (llm.ts), result types, formatting helpers
   runtime/             # Runtime-agnostic session contract, base session, factory
-  claude/              # Claude Agent SDK session/options/permissions/OAuth
+  claude/              # Claude Agent SDK session/options/permissions; multi-account OAuth (accounts.ts: pool/dedicated, per-account CLAUDE_CONFIG_DIR)
   codex/               # Codex SDK session/options, local MCP host, ChatGPT device-auth
   obscura/             # Headless browser: pinned release installer (data/tools) + per-session MCP stdio, PATH, stealth
   memory/              # Long-term memory (Qdrant + Voyage)

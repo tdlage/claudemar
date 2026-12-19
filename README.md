@@ -297,7 +297,15 @@ This removes repositories from the executor workspace; it does not add an operat
 
 ### Model selection across providers
 
-Settings configures provider profiles and account credentials. There is no global provider switch: the model selector in project, agent, and orchestrator terminals lists models grouped by every authenticated provider. Native Claude uses its login or configured Anthropic credentials, native Codex uses its ChatGPT login, and custom profiles require their configured token environment variable. The catalog includes the native model list and each profile's primary, secondary, and light models.
+Settings configures provider profiles and account credentials. There is no global provider switch: the model selector in project, agent, and orchestrator terminals lists models grouped by every authenticated provider. Native Claude uses the Claude accounts below (or configured Anthropic credentials when no account exists), native Codex uses its ChatGPT login, and custom profiles require their configured token environment variable. The catalog includes the native model list and each profile's primary, secondary, and light models.
+
+### Claude accounts
+
+Settings → Contas Claude holds any number of Claude subscription logins, all usable at the same time. Each account has its own `CLAUDE_CONFIG_DIR` under `data/claude-accounts/<id>/` (credentials, `.claude.json`, organization policies); the login that already existed in `~/.claude` is adopted as "Conta principal". Transcripts, file checkpoints, plans, tasks, plugins and user extensions are symlinks to the default directory, so a conversation resumes on any account. Accounts are stored in `data/claude-accounts.json`.
+
+An account is either in the shared pool or dedicated to chosen projects and agents. Dedicated targets use only their account and never fall back to the pool; everything else, including the orchestrator, uses the pool. For each execution the pool keeps the account of a live session while it is eligible, otherwise it picks the account with the lowest 5h/7d utilization. When a pool account hits its usage limit before any tool runs, the execution is retried on another free pool account. Rate-limit events from the Agent SDK and the OAuth usage endpoint feed the "Uso de recursos" panel, which lists every account.
+
+Non-admin users can connect one personal Claude account each (key icon in the sidebar footer, `/api/claude-account`). It is used only for that user's own executions, including their schedules, on agents they have access to; it takes precedence over the agent's dedicated account and the pool, never falls back to them when disconnected or rate-limited, and unlocks that account's claude.ai connectors for those executions. Admins see personal accounts in Settings and can remove them, but cannot reconnect, pool or dedicate them. Deleting a user removes their personal account.
 
 When opening a terminal, its initial model comes from the latest execution in that target’s Activity, including persisted history after a restart. If the exact model cannot be identified, Claude defaults to Opus 5 and Codex to GPT-6.2 Astra. A manual selection is retained for the next submission.
 

@@ -48,6 +48,10 @@ export interface TaskEvent {
 export interface AgentSessionInit {
   taskMode?: "commit-push";
   profile: LlmProfile;
+  // Conta Claude escolhida para a sessão; configDir null usa o diretório padrão do CLI.
+  // Conta fora do pool (dedicada ao alvo ou pessoal do usuário que executa) libera os conectores e
+  // recursos do claude.ai para quem usa a sessão.
+  claudeAccount?: { configDir: string | null; dedicated: boolean };
   cwd: string;
   target: MemoryTarget;
   username?: string;
@@ -76,7 +80,7 @@ export interface AgentSessionInit {
 
 // Contrato comum dos runtimes (Claude Agent SDK e Codex SDK). Eventos emitidos:
 // chunk, thinking, toolUse, sessionId, usage, result, failure, stderr, mode, slashCommands,
-// mcpStatus, compact, checkpoint, task, permission, question, questionResolved.
+// mcpStatus, compact, checkpoint, task, permission, question, questionResolved, rateLimit.
 export interface AgentSession extends EventEmitter {
   readonly target: MemoryTarget;
   readonly planMode: boolean;

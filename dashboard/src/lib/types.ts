@@ -445,6 +445,79 @@ export interface RuntimeSettings {
   autoEffortOffset: AutoEffortOffset;
 }
 
+export type ClaudeAccountMode = "pool" | "dedicated" | "personal";
+
+export interface ClaudeAccountTarget {
+  type: "project" | "agent";
+  name: string;
+}
+
+export interface ClaudeAccount {
+  id: string;
+  label: string;
+  usesDefaultDir: boolean;
+  mode: ClaudeAccountMode;
+  targets: ClaudeAccountTarget[];
+  ownerUserId: string | null;
+  ownerName: string | null;
+  email: string | null;
+  organizationName: string | null;
+  subscriptionType: string | null;
+  createdAt: string;
+  credential: { present: boolean; expiresAt: number | null; refreshable: boolean };
+  authError: { at: number; message: string } | null;
+  limitedUntil: number | null;
+  running: number;
+}
+
+export interface ClaudeAccountsResponse {
+  accounts: ClaudeAccount[];
+  loadError: string | null;
+}
+
+export interface ClaudeAccountTargets {
+  projects: string[];
+  agents: string[];
+}
+
+export interface UsageWindow {
+  label: string;
+  utilization: number;
+  resetsAt: string | null;
+}
+
+export interface ClaudeAccountUsage {
+  id: string;
+  label: string;
+  email: string | null;
+  mode: ClaudeAccountMode;
+  ownerName: string | null;
+  targetCount: number;
+  windows: UsageWindow[];
+  error: string | null;
+  fetchedAt: number | null;
+  limitedUntil: number | null;
+  authError: { at: number; message: string } | null;
+}
+
+export interface ClaudeLoginResult {
+  account: { label: string };
+  existing: boolean;
+}
+
+export interface PersonalClaudeAccount {
+  id: string;
+  label: string;
+  email: string | null;
+  organizationName: string | null;
+  subscriptionType: string | null;
+  credential: { present: boolean; expiresAt: number | null; refreshable: boolean };
+  authError: { at: number; message: string } | null;
+  limitedUntil: number | null;
+  running: number;
+  usage: { windows: UsageWindow[]; error: string | null; fetchedAt: number | null };
+}
+
 export interface CodexAuthStatus {
   loggedIn: boolean;
   method: "chatgpt" | "api" | "none";
