@@ -138,7 +138,7 @@ export function WorkspacesPage() {
         </div>
         {admin && (
           <Button
-            variant="success"
+            variant="primary"
             onClick={() =>
               openCreateWorkspace(kind === "agents" ? "agents" : "projects")
             }
@@ -263,7 +263,7 @@ export function WorkspacesPage() {
                 </Button>
               ) : admin ? (
                 <Button
-                  variant="success"
+                  variant="primary"
                   onClick={() =>
                     openCreateWorkspace(
                       kind === "agents" ? "agents" : "projects",

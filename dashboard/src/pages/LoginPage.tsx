@@ -189,7 +189,7 @@ export function LoginPage() {
               )}
               <Button
                 type="submit"
-                variant="success"
+                variant="primary"
                 loading={loading === "token"}
                 disabled={!!loading || !token.trim()}
                 className="w-full"

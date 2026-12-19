@@ -120,7 +120,7 @@ export function RevealSecretModal({ apiBasePath, secret, onClose }: RevealSecret
                   )}
                 </Field>
                 {error && <p id="reveal-secret-error" role="alert" className="login-error">{error}</p>}
-                <Button type="submit" variant="success" loading={loading === "token"} disabled={!!loading || !token.trim()} className="w-full">
+                <Button type="submit" variant="primary" loading={loading === "token"} disabled={!!loading || !token.trim()} className="w-full">
                   <ShieldCheck size={16} /> Confirmar e ver valor
                 </Button>
               </form>

@@ -1,8 +1,39 @@
 import { useRef, useCallback, useEffect } from "react";
 import { useTheme } from "../../hooks/useTheme";
 import { useMobile } from "../../hooks/useMobile";
-import Editor, { type OnMount } from "@monaco-editor/react";
+import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type { editor as MonacoEditor } from "monaco-editor";
+import { readThemeTokens, whenMonoFontReady, withAlpha } from "../../lib/themeTokens";
+
+type Monaco = Parameters<BeforeMount>[0];
+
+const EDITOR_THEME = "claudemar";
+
+function applyEditorTheme(monaco: Monaco, base: "vs" | "vs-dark"): void {
+  const t = readThemeTokens();
+  monaco.editor.defineTheme(EDITOR_THEME, {
+    base,
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": t.surface,
+      "editor.foreground": t.text,
+      "editorLineNumber.foreground": t.border,
+      "editorLineNumber.activeForeground": t.text,
+      "editor.lineHighlightBackground": t.alt,
+      "editor.lineHighlightBorder": t.alt,
+      "editor.selectionBackground": withAlpha(t.brand, 0.25),
+      "editor.inactiveSelectionBackground": withAlpha(t.brand, 0.14),
+      "editorCursor.foreground": t.brand,
+      "editorIndentGuide.background1": t.rail,
+      "editorWidget.background": t.surface,
+      "editorWidget.border": t.rail,
+      "scrollbarSlider.background": withAlpha(t.border, 0.35),
+      "scrollbarSlider.hoverBackground": withAlpha(t.border, 0.55),
+    },
+  });
+  monaco.editor.setTheme(EDITOR_THEME);
+}
 
 interface MonacoEditorProps {
   content: string;
@@ -50,6 +81,18 @@ export function MonacoEditorWrapper({
   const mobile = useMobile();
   const { theme } = useTheme();
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
+  const editorBase = theme === "paper" ? "vs" : "vs-dark";
+
+  const handleBeforeMount: BeforeMount = useCallback((monaco) => {
+    monacoRef.current = monaco;
+    applyEditorTheme(monaco, editorBase);
+    void whenMonoFontReady(readThemeTokens()).then(() => monaco.editor.remeasureFonts());
+  }, [editorBase]);
+
+  useEffect(() => {
+    if (monacoRef.current) applyEditorTheme(monacoRef.current, editorBase);
+  }, [editorBase]);
   const mobileEditorRef = useRef<HTMLTextAreaElement>(null);
 
   const handleMount: OnMount = useCallback(
@@ -99,14 +142,15 @@ export function MonacoEditorWrapper({
       height="100%"
       language={language}
       value={content}
-      theme={theme === "paper" ? "light" : "vs-dark"}
+      theme={EDITOR_THEME}
       onChange={handleChange}
+      beforeMount={handleBeforeMount}
       onMount={handleMount}
       options={{
         readOnly,
         minimap: { enabled: false },
         fontSize: 13,
-        fontFamily: "Plex Mono, monospace",
+        fontFamily: readThemeTokens().fontMono,
         lineNumbers: "on",
         scrollBeyondLastLine: false,
         wordWrap: "on",

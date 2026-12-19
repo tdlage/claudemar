@@ -6,7 +6,7 @@ const MD_PATH_PLAIN_RE = /(?:^|(?<=[\s`'"(]))([.\/~]?[\w./_-]*\/[\w._-]+\.md|[\w
 
 export function linkifyMdPaths(html: string): string {
   return html.replace(MD_PATH_RE, (match) => {
-    return `<a data-md-path="${match}" class="md-link" style="color:#818cf8;text-decoration:underline;text-underline-offset:2px;cursor:pointer">${match}</a>`;
+    return `<a data-md-path="${match}" class="md-link" style="color:var(--dt-brand);text-decoration:underline;text-underline-offset:2px;cursor:pointer">${match}</a>`;
   });
 }
 

@@ -164,7 +164,7 @@ export function OverviewPage() {
           <p className="page-description">Do que você quer cuidar hoje?</p>
         </div>
         <Button
-          variant="success"
+          variant="primary"
           onClick={() => openCreateWorkspace("projects")}
         >
           <Plus size={16} /> Novo projeto

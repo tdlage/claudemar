@@ -141,7 +141,7 @@ export function CreateWorkspaceModal() {
           </Button>
           <Button
             type="submit"
-            variant="success"
+            variant="primary"
             loading={saving}
             disabled={!name.trim()}
           >

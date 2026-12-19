@@ -9,7 +9,13 @@
 
 @theme inline {
   --font-sans: var(--dt-font);
-  --font-mono: var(--dt-font);
+  --font-serif: var(--dt-font-title);
+  --font-mono: var(--dt-font-mono);
+  --radius: 6px;
+  --radius-sm: 4px;
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-card);
+  --radius-xl: 14px;
   --color-surface: var(--dt-surface);
   --color-surface-hover: var(--dt-alt);
   --color-surface-active: var(--dt-rail);

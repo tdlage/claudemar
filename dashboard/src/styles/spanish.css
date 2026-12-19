@@ -282,7 +282,7 @@
   border: 1px solid var(--dt-rail);
   border-radius: 7px;
   color: var(--dt-muted);
-  font-family: var(--dt-font);
+  font-family: var(--dt-font-mono);
   font-size: 11px;
 }
 .espanol-option.is-selected { border-color: var(--dt-brand); background: color-mix(in srgb, var(--dt-brand) 12%, transparent); }
@@ -401,7 +401,7 @@
 .espanol-appeal-button { justify-self: start; }
 
 .espanol-welcome { display: grid; justify-items: center; gap: 4px; max-width: 560px; margin-top: 4vh; text-align: center; }
-.espanol-welcome h2 { margin: 12px 0 6px; font-family: Silkscreen, var(--dt-font); font-size: 22px; font-weight: 400; letter-spacing: -0.5px; }
+.espanol-welcome h2 { margin: 12px 0 6px; font-family: var(--dt-font-title); font-size: 24px; font-weight: 600; letter-spacing: var(--title-tracking); }
 .espanol-welcome > p { margin: 0 0 8px; }
 .espanol-welcome ul { display: grid; gap: 8px; margin: 8px 0 14px; padding: 0; list-style: none; text-align: left; }
 .espanol-welcome li { padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--dt-text) 4%, transparent); }

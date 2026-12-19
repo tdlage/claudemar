@@ -5,8 +5,8 @@ export function ThemeToggle() {
   const { theme, toggle } = useTheme();
   const label =
     theme === "bridge"
-      ? "Usar tema claro (Paper)"
-      : "Usar tema escuro (Bridge)";
+      ? "Usar tema claro"
+      : "Usar tema escuro";
   return (
     <button
       type="button"

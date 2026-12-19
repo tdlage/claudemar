@@ -62,12 +62,12 @@ describe("workspace navigation", () => {
       </>,
     );
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Usar tema claro (Paper)" })[0],
+      screen.getAllByRole("button", { name: "Usar tema claro" })[0],
     );
     expect(localStorage.getItem("claudemar_theme")).toBe("paper");
     expect(document.documentElement.dataset.theme).toBe("paper");
     expect(
-      screen.getAllByRole("button", { name: "Usar tema escuro (Bridge)" }),
+      screen.getAllByRole("button", { name: "Usar tema escuro" }),
     ).toHaveLength(2);
     act(() => {
       window.dispatchEvent(
@@ -78,7 +78,7 @@ describe("workspace navigation", () => {
       );
     });
     expect(
-      screen.getAllByRole("button", { name: "Usar tema claro (Paper)" }),
+      screen.getAllByRole("button", { name: "Usar tema claro" }),
     ).toHaveLength(2);
   });
 });

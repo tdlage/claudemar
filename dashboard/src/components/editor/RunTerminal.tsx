@@ -3,6 +3,27 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { getSocket } from "../../lib/socket";
+import { useTheme } from "../../hooks/useTheme";
+import { readThemeTokens, whenMonoFontReady, withAlpha } from "../../lib/themeTokens";
+
+function terminalTheme() {
+  const t = readThemeTokens();
+  return {
+    background: t.bg,
+    foreground: t.text,
+    cursor: t.brand,
+    selectionBackground: withAlpha(t.brand, 0.25),
+    black: t.rail,
+    brightBlack: t.muted,
+    red: t.danger,
+    green: t.success,
+    yellow: t.warning,
+    blue: t.info,
+    magenta: t.brand,
+    cyan: t.info,
+    white: t.text,
+  };
+}
 
 interface RunTerminalProps {
   configId: string;
@@ -11,23 +32,15 @@ interface RunTerminalProps {
 export function RunTerminal({ configId }: RunTerminalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
+  const { theme } = useTheme();
 
   useEffect(() => {
     if (!containerRef.current) return;
 
+    const tokens = readThemeTokens();
     const term = new XTerm({
-      theme: {
-        background: "#0a0a0a",
-        foreground: "#e4e4e7",
-        cursor: "#6366f1",
-        selectionBackground: "#6366f133",
-        cyan: "#22d3ee",
-        yellow: "#facc15",
-        green: "#4ade80",
-        red: "#f87171",
-        magenta: "#c084fc",
-      },
-      fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+      theme: terminalTheme(),
+      fontFamily: "ui-monospace, monospace",
       fontSize: 12,
       lineHeight: 1.3,
       cursorBlink: false,
@@ -46,6 +59,15 @@ export function RunTerminal({ configId }: RunTerminalProps) {
     }
 
     termRef.current = term;
+    let disposed = false;
+    void whenMonoFontReady(tokens).then(() => {
+      if (disposed) return;
+      term.options.fontFamily = tokens.fontMono;
+      try {
+        fitAddon.fit();
+      } catch {
+      }
+    });
 
     const resizeObserver = new ResizeObserver(() => {
       try {
@@ -89,10 +111,15 @@ export function RunTerminal({ configId }: RunTerminalProps) {
       socket.off("run:stop", stopHandler);
       socket.off("run:error", errorHandler);
       socket.emit("unsubscribe:run", configId);
+      disposed = true;
       resizeObserver.disconnect();
       term.dispose();
     };
   }, [configId]);
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = terminalTheme();
+  }, [theme]);
 
   return (
     <div
