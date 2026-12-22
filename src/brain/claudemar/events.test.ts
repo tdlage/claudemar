@@ -53,7 +53,7 @@ function entry(overrides: Partial<HistoryEntry> = {}): HistoryEntry {
     prompt: "implemente o conector do claudemar no second brain",
     targetType: "project",
     targetName: "claudemar",
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     runtime: "claude",
     status: "completed",
     startedAt: "2026-09-20T10:00:00.000Z",
@@ -134,7 +134,7 @@ test("execução com transcript vira pedido, mensagem intermediária, resposta e
   assert.deepEqual([...times].sort((a, b) => a - b), times);
   assert.equal(events[0].participants[0].handle, "claudemar:project:claudemar");
   assert.equal(events[2].body_text, "Começando pela leitura dos transcripts.\n\nPronto: conector implementado.");
-  assert.match(events[3].body_text, /status completed · runtime claude · modelo claude-opus-5-5/);
+  assert.match(events[3].body_text, /status completed · runtime claude · modelo claude-opus-5-6/);
   assert.match(events[3].body_text, /Arquivos editados \(1\): claudemar\/src\/brain\/x\.ts/);
   assert.match(events[3].body_text, /Commits: "feat\(brain\): conector claudemar"/);
 

@@ -25,10 +25,23 @@ test("estágios do Second Brain configurados com GLM-5.3 ou 5.3-flash passam a u
     llm: {
       triage: { providerId: "zai", model: "glm-5.3-flash" },
       compile: { providerId: "zai", model: "glm-5.3" },
-      chat: { providerId: "anthropic", model: "claude-sonnet-5-5" },
+      chat: { providerId: "anthropic", model: "claude-sonnet-5-6" },
     },
   });
   assert.deepEqual(system.llm.triage, { providerId: "zai", model: "glm-5.4" });
   assert.deepEqual(system.llm.compile, { providerId: "zai", model: "glm-5.4" });
-  assert.deepEqual(system.llm.chat, { providerId: "anthropic", model: "claude-sonnet-5-5" });
+  assert.deepEqual(system.llm.chat, { providerId: "anthropic", model: "claude-sonnet-5-6" });
+});
+
+test("estágios do Second Brain configurados com Opus 5.5 ou Sonnet 5.5 passam a usar os 5.6", () => {
+  const system = brainSettings(adminBrain()).updateSystem({
+    llm: {
+      compile: { providerId: "anthropic", model: "claude-sonnet-5-5" },
+      distill: { providerId: "anthropic", model: "claude-opus-5-5" },
+      triage: { providerId: "anthropic", model: "claude-haiku-4-5-20251001" },
+    },
+  });
+  assert.deepEqual(system.llm.compile, { providerId: "anthropic", model: "claude-sonnet-5-6" });
+  assert.deepEqual(system.llm.distill, { providerId: "anthropic", model: "claude-opus-5-6" });
+  assert.deepEqual(system.llm.triage, { providerId: "anthropic", model: "claude-haiku-4-5-20251001" });
 });

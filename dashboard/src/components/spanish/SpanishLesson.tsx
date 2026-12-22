@@ -47,7 +47,7 @@ function Welcome({ busy, onStart }: { busy: boolean; onStart: () => void }) {
         <li><strong>Conectores</strong> do discurso e <strong>conjugação</strong> de todos os tempos, do indicativo ao subjuntivo.</li>
         <li>O que o português tem de <strong>parecido</strong> para acelerar, e as armadilhas: <strong>ser e estar</strong>, falsos amigos, gêneros trocados.</li>
       </ul>
-      <p className="espanol-muted">Funciona como um professor particular: o Opus 5.5 monta cada aula sob medida, corrige seus textos, tira suas dúvidas e, depois de cada aula, analisa seus erros para ajustar as próximas. A primeira preparação leva alguns minutos e continua mesmo com a janela fechada.</p>
+      <p className="espanol-muted">Funciona como um professor particular: o Opus 5.6 monta cada aula sob medida, corrige seus textos, tira suas dúvidas e, depois de cada aula, analisa seus erros para ajustar as próximas. A primeira preparação leva alguns minutos e continua mesmo com a janela fechada.</p>
       <button type="button" className="play-button is-primary" onClick={onStart} disabled={busy} autoFocus>
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <GraduationCap size={16} aria-hidden="true" />}Começar o curso
       </button>

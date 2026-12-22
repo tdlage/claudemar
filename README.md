@@ -307,7 +307,7 @@ An account is either in the shared pool or dedicated to chosen projects and agen
 
 Non-admin users can connect one personal Claude account each (key icon in the sidebar footer, `/api/claude-account`). It is used only for that user's own executions, including their schedules, on agents they have access to; it takes precedence over the agent's dedicated account and the pool, never falls back to them when disconnected or rate-limited, and unlocks that account's claude.ai connectors for those executions. Admins see personal accounts in Settings and can remove them, but cannot reconnect, pool or dedicate them. Deleting a user removes their personal account.
 
-When opening a terminal, its initial model comes from the latest execution in that target’s Activity, including persisted history after a restart. If the exact model cannot be identified, Claude defaults to Opus 5 and Codex to GPT-6.2 Astra. A manual selection is retained for the next submission.
+When opening a terminal, its initial model comes from the latest execution in that target’s Activity, including persisted history after a restart. If the exact model cannot be identified, Claude defaults to Opus 5.6 and Codex to GPT-6.2 Astra. A manual selection is retained for the next submission.
 
 Choosing a model persists the provider and model together in `data/target-models.json`. Agent schedules use the agent's preference. Queued prompts retain the selection from when they were submitted. Each execution receives its own provider configuration; selecting a model does not change another project's or agent's provider. The selector is disabled while the terminal has an active execution.
 

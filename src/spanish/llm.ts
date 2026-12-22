@@ -1,12 +1,12 @@
 import { tmpdir } from "node:os";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { resolveModelSelection } from "../model-routing.js";
-import { applyProfile, isNativeAnthropic } from "../providers/llm.js";
+import { applyProfile, CLAUDE_OPUS_MODEL, isNativeAnthropic } from "../providers/llm.js";
 import { settingsManager } from "../settings-manager.js";
 import { claudeAccounts } from "../claude/accounts.js";
 import { useClaudeAccountEnv } from "../claude/config-dir.js";
 
-export const SPANISH_MODEL = "claude-opus-5-5";
+export const SPANISH_MODEL = CLAUDE_OPUS_MODEL;
 export const SPANISH_EFFORT = "medium";
 const MAX_TURNS = 4;
 

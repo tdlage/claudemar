@@ -8,7 +8,7 @@ import { ROOT_TENANT } from "./tenants.js";
 import { slugify } from "./text.js";
 import { parseTargetKey } from "./claudemar/managed.js";
 import { adminBrain, onBrainScopeForgotten, type BrainScope } from "./scope.js";
-import { currentZaiModel } from "../providers/llm.js";
+import { CLAUDE_SONNET_MODEL, currentClaudeModel, currentZaiModel } from "../providers/llm.js";
 import type {
   BrainAccount,
   BrainLlmProvider,
@@ -22,10 +22,10 @@ import type {
 } from "./types.js";
 
 export const DEFAULT_TRIAGE_MODEL = "claude-haiku-4-5-20251001";
-export const DEFAULT_COMPILE_MODEL = "claude-sonnet-5-5";
+export const DEFAULT_COMPILE_MODEL = CLAUDE_SONNET_MODEL;
 export const DEFAULT_SELECTOR_MODEL = "claude-haiku-4-5-20251001";
-export const DEFAULT_DISTILL_MODEL = "claude-sonnet-5-5";
-export const DEFAULT_LINT_MODEL = "claude-sonnet-5-5";
+export const DEFAULT_DISTILL_MODEL = CLAUDE_SONNET_MODEL;
+export const DEFAULT_LINT_MODEL = CLAUDE_SONNET_MODEL;
 
 function defaultProviders(): BrainLlmProvider[] {
   return [
@@ -171,7 +171,7 @@ function sanitizeProviders(raw: unknown): BrainLlmProvider[] {
 function sanitizeStage(raw: unknown, providers: BrainLlmProvider[], fallback: BrainStageLlm): BrainStageLlm {
   const e = (raw ?? {}) as Record<string, unknown>;
   const providerId = str(e.providerId, fallback.providerId);
-  const model = currentZaiModel(str(e.model, fallback.model).trim() || fallback.model);
+  const model = currentClaudeModel(currentZaiModel(str(e.model, fallback.model).trim() || fallback.model));
   const valid = providers.some((p) => p.id === providerId);
   return { providerId: valid ? providerId : (providers[0]?.id ?? fallback.providerId), model };
 }

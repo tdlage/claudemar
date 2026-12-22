@@ -1,6 +1,6 @@
-import { CODEX_ASTRA_MODEL, currentCodexModel, currentZaiModel, isNativeAnthropic, type LlmProfile } from "./providers/llm.js";
+import { CLAUDE_OPUS_MODEL, CLAUDE_SONNET_MODEL, CODEX_ASTRA_MODEL, currentClaudeModel, currentCodexModel, currentZaiModel, isNativeAnthropic, type LlmProfile } from "./providers/llm.js";
 
-export const DEFAULT_OPUS_DISPLAY = "Opus 5.5";
+export const DEFAULT_OPUS_DISPLAY = "Opus 5.6";
 
 interface DiscoveredModel {
   id: string;
@@ -10,16 +10,16 @@ interface DiscoveredModel {
 }
 
 const CLAUDE_DEFAULT_MODELS: DiscoveredModel[] = [
-  { id: "claude-opus-5-5", displayName: "Opus 5.5", createdAt: "", provider: "claude" },
+  { id: CLAUDE_OPUS_MODEL, displayName: "Opus 5.6", createdAt: "", provider: "claude" },
   { id: "claude-fable-5-2", displayName: "Fable 5.2", createdAt: "", provider: "claude" },
-  { id: "claude-sonnet-5-5", displayName: "Sonnet 5.5", createdAt: "", provider: "claude" },
+  { id: CLAUDE_SONNET_MODEL, displayName: "Sonnet 5.6", createdAt: "", provider: "claude" },
 ];
 
 // Modelos Claude escolhíveis por projeto (só se aplicam ao provider nativo "anthropic").
 // Usamos ids explícitos aceitos diretamente pelo Agent SDK, nunca aliases como "opus",
 // cuja expansão depende da versão instalada do SDK.
 export const PROJECT_SELECTABLE_MODELS = [
-  { model: "claude-opus-5-5", displayName: "Opus 5.5" },
+  { model: CLAUDE_OPUS_MODEL, displayName: "Opus 5.6" },
   { model: "claude-fable-5-2", displayName: "Fable 5.2" },
 ] as const;
 
@@ -27,7 +27,7 @@ export function getNativeClaudeModels(): SelectableProjectModel[] {
   return CLAUDE_DEFAULT_MODELS.map(({ id, displayName }) => ({ model: id, displayName }));
 }
 
-export const DEFAULT_PROJECT_MODEL = "claude-opus-5-5";
+export const DEFAULT_PROJECT_MODEL = CLAUDE_OPUS_MODEL;
 
 const CODEX_CHATGPT_MODELS = [CODEX_ASTRA_MODEL] as const;
 
@@ -36,21 +36,21 @@ export interface SelectableProjectModel {
   displayName: string;
 }
 
-// Valores legados já persistidos (alias "opus", Opus anteriores ao 5.5, Fable 5/5.1, Sonnet 4.6/5 e Haiku 4.5)
+// Valores legados já persistidos (alias "opus", Opus anteriores ao 5.6, Fable 5/5.1, Sonnet anteriores ao 5.6 e Haiku 4.5)
 // apontam para os modelos atuais.
 const LEGACY_MODELS: Record<string, string> = {
   opus: DEFAULT_PROJECT_MODEL,
   "claude-opus-5": DEFAULT_PROJECT_MODEL,
   "claude-opus-4-8": DEFAULT_PROJECT_MODEL,
-  "claude-sonnet-4-6": "claude-sonnet-5-5",
-  "claude-sonnet-5": "claude-sonnet-5-5",
-  "claude-haiku-4-5-20251001": "claude-sonnet-5-5",
+  "claude-sonnet-4-6": CLAUDE_SONNET_MODEL,
+  "claude-sonnet-5": CLAUDE_SONNET_MODEL,
+  "claude-haiku-4-5-20251001": CLAUDE_SONNET_MODEL,
   "claude-fable-5": "claude-fable-5-2",
   "claude-fable-5-1": "claude-fable-5-2",
 };
 
 export function normalizeModel(model: string): string {
-  return LEGACY_MODELS[model] ?? currentCodexModel(currentZaiModel(model));
+  return LEGACY_MODELS[model] ?? currentClaudeModel(currentCodexModel(currentZaiModel(model)));
 }
 
 export function inferRuntimeFromModel(model?: string | null): "claude" | "codex" {

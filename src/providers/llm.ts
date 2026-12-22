@@ -47,6 +47,18 @@ export function currentZaiModel(model: string): string {
   return SUPERSEDED_ZAI_MODELS[model.trim()] ?? model;
 }
 
+export const CLAUDE_OPUS_MODEL = "claude-opus-5-6";
+export const CLAUDE_SONNET_MODEL = "claude-sonnet-5-6";
+
+const SUPERSEDED_CLAUDE_MODELS: Record<string, string> = {
+  "claude-opus-5-5": CLAUDE_OPUS_MODEL,
+  "claude-sonnet-5-5": CLAUDE_SONNET_MODEL,
+};
+
+export function currentClaudeModel(model: string): string {
+  return SUPERSEDED_CLAUDE_MODELS[model.trim()] ?? model;
+}
+
 const CODEX_MODEL = "gpt-6.2-sol";
 export const CODEX_ASTRA_MODEL = "gpt-6.2-astra";
 // A OpenAI não lançou Luna na geração 6.1/6.2: o GPT-6 Luna segue como o modelo leve atual.

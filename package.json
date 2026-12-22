@@ -14,8 +14,8 @@
     "typecheck": "tsc --noEmit --noUnusedLocals --noUnusedParameters"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.322",
-    "@anthropic-ai/sdk": "^0.116.0",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.355",
+    "@anthropic-ai/sdk": "^0.137.0",
     "@aws-sdk/client-s3": "^3.1106.0",
     "@aws-sdk/client-sesv2": "^3.1156.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
