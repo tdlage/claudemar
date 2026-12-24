@@ -31,7 +31,7 @@ Widgets de tela inicial (um por agente ou projeto):
   direto, sem pedir ao Claude para reescrevê-los.
 - Pergunta aberta (campo question): mostre um botão por opção, chamando answer_question com execution_id e question_id da
   mesma leitura. Com mais de um item ou multi_select, ofereça um botão que abre open_url.
-- Pedidos: ofereça só o botão que abre request_url, uma conversa nova no Claude. O usuário escreve ou dita o pedido, e você
+- Pedidos: ofereça só o botão que abre request_url, a página que leva a uma conversa nova no Claude. O usuário escreve ou dita o pedido, e você
   o envia com send_request, sem executá-lo por conta própria. Se faltar o texto do pedido, pergunte antes de enviar.
 - state waiting_approval: a execução espera o usuário aprovar uma ferramenta, o que só se faz no painel. Destaque open_url.
 - O widget mostra uma leitura, não uma transmissão: exiba a hora de updated_at, um botão de atualizar e o atalho open_url

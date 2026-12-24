@@ -15,4 +15,6 @@ it("leva os pedidos a uma conversa no Claude só quando a conexão permite agir"
   expect(prompt).toContain('"Pedir no Claude"');
   expect(widgetPrompt({ target, canAct: false })).not.toContain("request_url");
   expect(prompt).not.toContain("send_request");
+  expect(prompt).toContain('"Pedir no Claude" é obrigatório nos dois tamanhos');
+  expect(widgetPrompt({ target, canAct: false })).not.toContain("Pedir no Claude");
 });

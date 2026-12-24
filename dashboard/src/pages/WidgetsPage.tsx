@@ -111,7 +111,7 @@ export function WidgetsPage() {
           <Panel id="widgets-limits" title="O que esperar do widget">
             <ul className="p-5 space-y-2 text-sm text-text-secondary list-disc list-inside">
               <li>Ele não é ao vivo: o celular atualiza sozinho a cada 15 a 60 minutos. Toque em atualizar para ver o estado na hora.</li>
-              <li>Para enviar um pedido, toque em “Pedir no Claude”. Abre uma conversa no app: escreva ou dite, envie, e o Claude repassa ao agente ou projeto.</li>
+              <li>Para enviar um pedido, toque em “Pedir no Claude”. Uma página do Claudemar abre a conversa no app: escreva ou dite, envie, e o Claude repassa ao agente ou projeto.</li>
               <li>Se a conexão não executa sem aprovação, o widget mostra “Esperando aprovação” e você libera cada etapa no painel.</li>
               <li>A conexão vale por 90 dias. Depois disso, conecte o Claude de novo; os widgets continuam na tela.</li>
               <li>Para acompanhar em tempo real, toque em “Ver ao vivo”. No Claudemar você também pode digitar ou gravar um áudio.</li>

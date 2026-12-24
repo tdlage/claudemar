@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate, useLocation, useParams } from "react-rou
 import { Layout } from "./components/layout/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { ConnectClaudePage } from "./pages/ConnectClaudePage";
+import { AskClaudePage } from "./pages/AskClaudePage";
 import { LegalPage } from "./pages/LegalPage";
 import { getMe } from "./hooks/useAuth";
 import { RouteError } from "./components/shared/RouteError";
@@ -82,6 +83,11 @@ export const router = createBrowserRouter([
   {
     path: "/connect/claude",
     element: <AuthGuard><ConnectClaudePage /></AuthGuard>,
+    errorElement: <RouteError />,
+  },
+  {
+    path: "/connect/request/:type/:name",
+    element: <AskClaudePage />,
     errorElement: <RouteError />,
   },
   {

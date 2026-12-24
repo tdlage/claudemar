@@ -321,9 +321,7 @@ test("pergunta é respondida uma vez, só pelo dono e só enquanto for a atual",
   const own = runExecution(beth, { username: "Ana", userId: "ana" }, { pendingQuestion: question });
   const shown = (await status(claude, beth)).structuredContent as { state: string; question: { execution_id: string; question_id: string; items: unknown[] } };
   assert.equal(shown.state, "waiting_answer");
-  const requestUrl = new URL((shown as unknown as { request_url: string }).request_url);
-  assert.equal(requestUrl.origin + requestUrl.pathname, "https://claude.ai/new");
-  assert.match(requestUrl.searchParams.get("q")!, /agente "Beth", com send_request/);
+  assert.equal((shown as unknown as { request_url: string }).request_url, `${origin}/connect/request/agent/Beth`);
   assert.deepEqual([shown.question.execution_id, shown.question.question_id, shown.question.items.length], [own.info.id, "q-1", 1]);
   const answer = (args: object) => call(claude, "answer_question", { execution_id: own.info.id, question_id: "q-1", answers: ["Sim"], ...args });
   assert.equal((await answer({ question_id: "q-0" })).isError, true);

@@ -4,6 +4,7 @@ export const CONNECTOR_API_PATH = "/api/connector";
 export const CONNECTOR_MCP_PATH = `${CONNECTOR_API_PATH}/mcp`;
 export const CONNECTOR_OAUTH_PATH = `${CONNECTOR_API_PATH}/oauth`;
 export const CONSENT_PAGE_PATH = "/connect/claude";
+export const REQUEST_PAGE_PATH = "/connect/request";
 
 export const READ_SCOPE = "claudemar.read";
 export const ACT_SCOPE = "claudemar.act";

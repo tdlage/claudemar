@@ -5,7 +5,7 @@ import { summarizeOutput } from "../providers/format.js";
 import { commandQueue } from "../queue.js";
 import { requesterOf } from "../requester.js";
 import type { RequestContext } from "../server/middleware.js";
-import { connectorUrl } from "./endpoint.js";
+import { connectorUrl, REQUEST_PAGE_PATH } from "./endpoint.js";
 import type { ConnectorTarget } from "./store.js";
 
 const MAX_REQUEST_CHARS = 240;
@@ -59,17 +59,13 @@ export const targetStatusSchema = z.object({
       options: z.array(z.object({ label: z.string(), description: z.string() })),
     })),
   }).nullable().describe("Pergunta que você pode responder com answer_question"),
-  request_url: z.string().nullable().describe("Abre uma conversa nova no Claude, pronta para o usuário escrever ou ditar um pedido a este alvo"),
+  request_url: z.string().nullable().describe("Página do Claudemar que abre uma conversa nova no Claude, pronta para o usuário escrever ou ditar um pedido a este alvo"),
   can_act: z.boolean().describe("Se esta conexão pode enviar pedidos e respostas"),
 });
 
-const CLAUDE_NEW_CHAT_URL = "https://claude.ai/new";
-
+/** O app do Claude só deixa o widget abrir links do domínio do conector: a conversa nova é aberta a partir desta página. */
 function requestUrl(target: ConnectorTarget): string {
-  const kind = target.type === "agent" ? "agente" : "projeto";
-  const url = new URL(CLAUDE_NEW_CHAT_URL);
-  url.searchParams.set("q", `Use o conector Claudemar para enviar ao ${kind} ${JSON.stringify(target.name)}, com send_request, este pedido, exatamente como escrevi: `);
-  return url.href.replaceAll("+", "%20");
+  return connectorUrl(`${REQUEST_PAGE_PATH}/${target.type}/${encodeURIComponent(target.name)}`).href;
 }
 
 type TargetOverview = z.infer<typeof targetOverviewSchema>;
