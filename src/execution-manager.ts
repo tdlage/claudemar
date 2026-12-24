@@ -212,6 +212,11 @@ export class ExecutionManager extends EventEmitter {
     return this.sessions.has(this.userTargetKey(targetType, targetName, username));
   }
 
+  hasSession(targetType: string, targetName: string, username: string, sessionId: string): boolean {
+    return this.getLastSessionId(targetType, targetName, username) === sessionId
+      || (this.sessionHistoryMap.get(this.targetKey(targetType, targetName))?.includes(sessionId) ?? false);
+  }
+
   isSessionBusy(targetType: string, targetName: string, username?: string): boolean {
     const key = this.userTargetKey(targetType, targetName, username);
     for (const entry of this.active.values()) {
@@ -901,6 +906,10 @@ export class ExecutionManager extends EventEmitter {
     entry.userInterrupted = true;
     await entry.session.interrupt();
     return true;
+  }
+
+  getPermissionMode(id: string): PermissionMode | undefined {
+    return this.active.get(id)?.session.getPermissionMode();
   }
 
   async setPermissionMode(id: string, mode: PermissionMode): Promise<boolean> {

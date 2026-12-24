@@ -1,5 +1,6 @@
 import { executionManager } from "../execution-manager.js";
 import { commandQueue } from "../queue.js";
+import { drainTargetQueue } from "../queue-drain.js";
 import { messageText, parseImageBlocks, withText } from "../runtime/message-blocks.js";
 
 export class ExecutionSendError extends Error {
@@ -42,6 +43,7 @@ export async function sendToExecution(execId: string, input: { text?: unknown; b
       effortAuto: info.effortAuto,
       imageBlocks: images,
     });
+    void drainTargetQueue(info.targetType, info.targetName);
     return { status: "queued", seqId: item.seqId };
   }
 

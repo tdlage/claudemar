@@ -32,6 +32,8 @@ import { gameRouter } from "./routes/game.js";
 import { claudeAccountsRouter } from "./routes/claude-accounts.js";
 import { personalClaudeAccountRouter } from "./routes/personal-claude-account.js";
 import { spanishRouter } from "./routes/spanish.js";
+import { connectorRouter, mountConnectorPublicRoutes } from "./routes/connector.js";
+import { CONNECTOR_API_PATH } from "../connector/endpoint.js";
 import { INTEGRATIONS_API_PATH } from "../integrations/providers.js";
 import { PROMPT_BODY_LIMIT_BYTES } from "../runtime/message-blocks.js";
 import { httpErrorHandler } from "./error-handler.js";
@@ -108,6 +110,7 @@ export function createDashboardServer() {
   app.use("/api/google-drive", googleDrivePublicRouter);
   app.use(INTEGRATIONS_API_PATH, integrationsPublicRouter);
   app.all("/api/brain/mcp", ...brainMcpRoute);
+  mountConnectorPublicRoutes(app);
   app.get("/api/legal", (_req, res) => {
     res.json({ operator: config.legalOperatorName, contactEmail: config.legalContactEmail, publicBaseUrl: config.publicBaseUrl });
   });
@@ -132,6 +135,7 @@ export function createDashboardServer() {
   app.use("/api/brain", jsonParser, brainRouter);
   app.use("/api/google-drive", jsonParser, googleDriveRouter);
   app.use(INTEGRATIONS_API_PATH, jsonParser, integrationsRouter);
+  app.use(CONNECTOR_API_PATH, jsonParser, connectorRouter);
   app.use("/api/transcribe", transcriptionRouter);
   app.use("/api/game", jsonParser, gameRouter);
   app.use("/api/spanish", jsonParser, requireAdmin, spanishRouter);

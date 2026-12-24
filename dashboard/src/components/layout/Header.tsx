@@ -219,6 +219,7 @@ function buildBreadcrumbs(pathname: string): string[] {
     changelog: "Novidades",
     users: "Pessoas e acessos",
     settings: "Configurações",
+    widgets: "Widgets no celular",
   };
   return parts.map((p) => labels[p] || (UUID_RE.test(p) ? "…" : p));
 }

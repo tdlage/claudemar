@@ -1,3 +1,5 @@
+import { loginPath } from "./returnPath";
+
 const BASE = "/api";
 
 export class ApiError extends Error {
@@ -40,7 +42,7 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   if (res.status === 401) {
     localStorage.removeItem("dashboard_token");
     if (window.location.pathname !== "/login") {
-      window.location.href = "/login";
+      window.location.href = loginPath(window.location);
     }
     throw new Error("Unauthorized");
   }
@@ -84,10 +86,10 @@ export const api = {
       body: body ? JSON.stringify(body) : undefined,
     }),
 
-  upload: <T>(path: string, file: Blob) =>
+  upload: <T>(path: string, file: Blob, contentType = "application/octet-stream") =>
     request<T>(path, {
       method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
+      headers: { "Content-Type": contentType },
       body: file,
     }),
 

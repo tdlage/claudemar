@@ -1,4 +1,5 @@
 import { io, type Socket } from "socket.io-client";
+import { loginPath } from "./returnPath";
 
 let socket: Socket | null = null;
 
@@ -11,13 +12,13 @@ function createSocket(): Socket {
 
   s.on("auth:expired", () => {
     localStorage.removeItem("dashboard_token");
-    window.location.href = "/login";
+    window.location.href = loginPath(window.location);
   });
 
   s.on("connect_error", (err) => {
     if (err.message === "Unauthorized") {
       localStorage.removeItem("dashboard_token");
-      window.location.href = "/login";
+      window.location.href = loginPath(window.location);
     }
   });
 

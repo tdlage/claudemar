@@ -358,6 +358,7 @@ export interface QueueItem {
   targetName: string;
   agentName?: string;
   username?: string;
+  userId?: string;
   prompt: string;
   source: ExecutionSource;
   enqueuedAt: string;
@@ -1235,4 +1236,50 @@ export interface BrainIndexStatus {
   reindexRunning: boolean;
   points: number;
   currentPoints: number;
+}
+
+export interface ConnectorTarget {
+  type: "agent" | "project";
+  name: string;
+}
+
+export interface ConnectorAccess {
+  canAct: boolean;
+  autoApprove: boolean;
+  targets: ConnectorTarget[];
+}
+
+export interface ConnectorConnection extends ConnectorAccess {
+  id: string;
+  clientName: string;
+  mayAct: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string;
+}
+
+export interface ConnectorAction {
+  tool: "send_request" | "answer_question";
+  target: ConnectorTarget;
+  summary: string;
+  ok: boolean;
+  at: string;
+}
+
+export interface ConnectorOverview {
+  mcpUrl: string | null;
+  setupIssue: string | null;
+  targets: ConnectorTarget[];
+  connections: ConnectorConnection[];
+  actions: ConnectorAction[];
+}
+
+export interface ConnectorAuthorization {
+  clientName: string;
+  redirectHost: string;
+  identity: string;
+  admin: boolean;
+  mayAct: boolean;
+  passkeyRequired: boolean;
+  targets: ConnectorTarget[];
 }

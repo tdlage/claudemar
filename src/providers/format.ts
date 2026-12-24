@@ -17,29 +17,29 @@ export function formatToolUse(name: string, input: Record<string, unknown>): str
 
   switch (name) {
     case "Read":
-      detail = `${ANSI.gray}${input.file_path ?? ""}${ANSI.reset}`;
+      detail = `${ANSI.gray}${withoutEscapes(input.file_path)}${ANSI.reset}`;
       break;
     case "Write":
     case "Edit":
-      detail = `${ANSI.yellow}${input.file_path ?? ""}${ANSI.reset}`;
+      detail = `${ANSI.yellow}${withoutEscapes(input.file_path)}${ANSI.reset}`;
       break;
     case "Bash":
-      detail = `${ANSI.dim}${String(input.command ?? "").slice(0, 120)}${ANSI.reset}`;
+      detail = `${ANSI.dim}${withoutEscapes(input.command).slice(0, 120)}${ANSI.reset}`;
       break;
     case "Glob":
     case "Grep":
-      detail = `${ANSI.gray}${input.pattern ?? ""}${ANSI.reset}`;
+      detail = `${ANSI.gray}${withoutEscapes(input.pattern)}${ANSI.reset}`;
       break;
     case "Task":
     case "Agent":
-      detail = `${ANSI.magenta}${input.description ?? input.subagent_type ?? ""}${ANSI.reset}`;
+      detail = `${ANSI.magenta}${withoutEscapes(input.description ?? input.subagent_type)}${ANSI.reset}`;
       break;
     case "Skill":
-      detail = `${ANSI.magenta}/${input.skill ?? ""}${ANSI.reset}`;
+      detail = `${ANSI.magenta}/${withoutEscapes(input.skill)}${ANSI.reset}`;
       break;
     case "AskUserQuestion": {
       const qs = input.questions as Array<{ question: string }> | undefined;
-      detail = `${ANSI.yellow}${qs?.[0]?.question?.slice(0, 100) ?? ""}${ANSI.reset}`;
+      detail = `${ANSI.yellow}${withoutEscapes(qs?.[0]?.question).slice(0, 100)}${ANSI.reset}`;
       break;
     }
     default:
@@ -49,32 +49,65 @@ export function formatToolUse(name: string, input: Record<string, unknown>): str
   return `\n${label} ${detail}\n`;
 }
 
+function withoutEscapes(value: unknown): string {
+  return String(value ?? "").replaceAll("\x1b", "");
+}
+
+const TOOL_BLOCK = /\x1b\[36m\x1b\[1m> (.+?)\x1b\[0m ([\s\S]*?)\x1b\[0m/g;
+const OMITTED_TOOLS = /\x1b\[2m\.\.\.\(\d+ tool calls omitted\)\x1b\[0m/g;
+const ANSI_CODE = /\x1b\[[0-9;]*m/g;
+
+/** O bloco sai inteiro: o comando pode ter várias linhas, e um pedaço solto passaria por fala do agente. */
 export function compactOutput(output: string, max: number): string {
   if (output.length <= max) return output;
 
-  const lines = output.split("\n");
-  const dropped = new Array<boolean>(lines.length).fill(false);
   const budget = max - 64;
+  const kept: string[] = [];
   let length = output.length;
   let omitted = 0;
-  let firstDropped = -1;
-  for (let i = 0; i < lines.length && length > budget; i++) {
-    if (!lines[i].startsWith(TOOL_LINE_PREFIX)) continue;
-    dropped[i] = true;
-    length -= lines[i].length + 1;
+  let firstDropped = 0;
+  let position = 0;
+  for (const match of output.matchAll(TOOL_BLOCK)) {
+    if (length <= budget) break;
+    if (match.index > 0 && output[match.index - 1] !== "\n") continue;
+    let end = match.index + match[0].length;
+    for (let line = 0; line < 2 && output[end] === "\n"; line++) end++;
+    kept.push(output.slice(position, match.index));
+    if (omitted === 0) firstDropped = kept.length;
+    length -= end - match.index;
+    position = end;
     omitted++;
-    if (firstDropped < 0) firstDropped = i;
-    if (lines[i + 1] === "") {
-      dropped[i + 1] = true;
-      length -= 1;
-    }
   }
+  if (omitted === 0) return output;
+  kept.splice(firstDropped, 0, `${ANSI.dim}...(${omitted} tool calls omitted)${ANSI.reset}\n`);
+  kept.push(output.slice(position));
+  return kept.join("");
+}
 
-  const kept: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (i === firstDropped) kept.push(`${ANSI.dim}...(${omitted} tool calls omitted)${ANSI.reset}`);
-    if (!dropped[i]) kept.push(lines[i]);
+const SUMMARY_WINDOW = 64 * 1024;
+
+export interface OutputSummary {
+  lastMessage: string;
+  lastTool: { name: string; detail: string } | null;
+}
+
+/** Um fim de bloco sem o começo é resto de ferramenta cortada: tudo até ele fica fora da fala do agente. */
+function spokenText(text: string): string {
+  const spoken = text.replace(OMITTED_TOOLS, "");
+  const cut = spoken.lastIndexOf(ANSI.reset);
+  return (cut < 0 ? spoken : spoken.slice(cut + ANSI.reset.length)).replace(ANSI_CODE, "").trim();
+}
+
+/** Última fala do agente e última ferramenta usada, sem os códigos de terminal nem as linhas de ferramenta. */
+export function summarizeOutput(output: string): OutputSummary {
+  const tail = output.slice(-SUMMARY_WINDOW);
+  let lastTool: OutputSummary["lastTool"] = null;
+  let lastMessage = "";
+  let position = 0;
+  for (const match of tail.matchAll(TOOL_BLOCK)) {
+    lastMessage = spokenText(tail.slice(position, match.index)) || lastMessage;
+    lastTool = { name: match[1], detail: match[2].replace(ANSI_CODE, "").trim() };
+    position = match.index + match[0].length;
   }
-
-  return kept.join("\n");
+  return { lastMessage: spokenText(tail.slice(position)) || lastMessage, lastTool };
 }

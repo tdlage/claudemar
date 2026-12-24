@@ -9,6 +9,7 @@ import {
   ScrollText,
   Crown,
   Settings,
+  Smartphone,
   Users,
   X,
 } from "lucide-react";
@@ -99,6 +100,13 @@ export function CommandPalette() {
         category: "Navegação",
         icon: Bot,
         to: "/workspaces/agents",
+      },
+      {
+        id: "widgets",
+        label: "Widgets no celular",
+        category: "Navegação",
+        icon: Smartphone,
+        to: "/widgets",
       },
       ...(admin
         ? [

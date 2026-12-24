@@ -37,6 +37,7 @@ src/                   # Backend
   queue.ts             # Command queue (persisted, per-target)
   updater.ts           # Auto-update check and perform
   session.ts           # Project names and workspace paths
+  connector/           # Claude app connector for phone widgets: OAuth, per-user grants, MCP tools
   agents/              # Agent management, scheduler, subagent definitions
   server/              # Express routes, WebSocket, middleware, token manager
 scripts/

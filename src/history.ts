@@ -156,6 +156,39 @@ export async function loadTargetLastUsed(targetType: string): Promise<Map<string
   return new Map(rows.map((row) => [row.target_name, new Date(row.last_used_at).toISOString()]));
 }
 
+export interface TargetRef {
+  type: string;
+  name: string;
+}
+
+export type LastExecution = Pick<HistoryEntry, "id" | "targetType" | "targetName" | "status" | "startedAt" | "completedAt">;
+
+export async function loadLastExecutions(targets: TargetRef[]): Promise<LastExecution[]> {
+  if (targets.length === 0) return [];
+  const rows = await query<HistoryRow[]>(
+    `SELECT h.id, h.target_type, h.target_name, h.status, h.started_at, h.completed_at
+     FROM execution_history h JOIN (
+       SELECT target_type, target_name, MAX(started_at) AS started_at FROM execution_history
+       WHERE (target_type, target_name) IN (${targets.map(() => "(?, ?)").join(", ")}) GROUP BY target_type, target_name
+     ) last ON last.target_type = h.target_type AND last.target_name = h.target_name AND last.started_at = h.started_at`,
+    targets.flatMap((target) => [target.type, target.name]),
+  );
+  return rows.map((row) => {
+    const { id, targetType, targetName, status, startedAt, completedAt } = rowToEntry(row);
+    return { id, targetType, targetName, status, startedAt, completedAt };
+  });
+}
+
+export async function loadTargetSessionIds(targets: TargetRef[]): Promise<Set<string>> {
+  if (targets.length === 0) return new Set();
+  const rows = await query<(RowDataPacket & { session_id: string })[]>(
+    `SELECT DISTINCT session_id FROM execution_history
+     WHERE (target_type, target_name) IN (${targets.map(() => "(?, ?)").join(", ")}) AND session_id IS NOT NULL`,
+    targets.flatMap((target) => [target.type, target.name]),
+  );
+  return new Set(rows.map((row) => row.session_id));
+}
+
 export async function loadSessionRefs(targetType: string, targetName: string): Promise<SessionRef[]> {
   const rows = await query<(RowDataPacket & { session_id: string; model: string | null; runtime: string | null })[]>(
     `SELECT session_id, model, runtime FROM (

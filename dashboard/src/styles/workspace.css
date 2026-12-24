@@ -1101,6 +1101,13 @@ kbd {
   height: 12px;
   background: var(--dt-brand);
 }
+.consent-main {
+  flex: 1;
+  width: 100%;
+  max-width: 540px;
+  margin-inline: auto;
+  padding: 40px 20px max(40px, env(safe-area-inset-bottom));
+}
 .login-card {
   border: 1px solid var(--dt-border);
   border-radius: 8px;
@@ -1134,7 +1141,7 @@ kbd {
 .login-card .dt-field-hint {
   font-size: 11px;
 }
-.login-card input {
+.login-card input:not(.dt-check-input) {
   min-height: 44px;
   font-size: 13px;
 }
@@ -1555,7 +1562,7 @@ kbd {
   .login-card h2 {
     font-size: 19px;
   }
-  .login-card input {
+  .login-card input:not(.dt-check-input) {
     font-size: 16px;
   }
   .password-field > button {

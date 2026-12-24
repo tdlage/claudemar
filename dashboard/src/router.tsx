@@ -1,10 +1,12 @@
 import { lazy } from "react";
-import { createBrowserRouter, Navigate, useParams } from "react-router-dom";
+import { createBrowserRouter, Navigate, useLocation, useParams } from "react-router-dom";
 import { Layout } from "./components/layout/Layout";
 import { LoginPage } from "./pages/LoginPage";
+import { ConnectClaudePage } from "./pages/ConnectClaudePage";
 import { LegalPage } from "./pages/LegalPage";
 import { getMe } from "./hooks/useAuth";
 import { RouteError } from "./components/shared/RouteError";
+import { loginPath } from "./lib/returnPath";
 
 const OverviewPage = lazy(() => import("./pages/OverviewPage").then((module) => ({ default: module.OverviewPage })));
 const OrchestratorPage = lazy(() => import("./pages/OrchestratorPage").then((module) => ({ default: module.OrchestratorPage })));
@@ -15,6 +17,7 @@ const ChangelogPage = lazy(() => import("./pages/ChangelogPage").then((module) =
 const UsersPage = lazy(() => import("./pages/UsersPage").then((module) => ({ default: module.UsersPage })));
 const SettingsPage = lazy(() => import("./pages/SettingsPage").then((module) => ({ default: module.SettingsPage })));
 const SecondBrainPage = lazy(() => import("./pages/SecondBrainPage").then((module) => ({ default: module.SecondBrainPage })));
+const WidgetsPage = lazy(() => import("./pages/WidgetsPage").then((module) => ({ default: module.WidgetsPage })));
 const WorkspacesPage = lazy(() => import("./pages/WorkspacesPage").then((module) => ({ default: module.WorkspacesPage })));
 
 function KeyedBrainPage() {
@@ -33,8 +36,9 @@ function KeyedAgentPage() {
 }
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
   const token = localStorage.getItem("dashboard_token");
-  if (!token) return <Navigate to="/login" replace />;
+  if (!token) return <Navigate to={loginPath(location)} replace />;
   return <>{children}</>;
 }
 
@@ -76,6 +80,11 @@ export const router = createBrowserRouter([
     errorElement: <RouteError />,
   },
   {
+    path: "/connect/claude",
+    element: <AuthGuard><ConnectClaudePage /></AuthGuard>,
+    errorElement: <RouteError />,
+  },
+  {
     path: "/",
     element: (
       <AuthGuard>
@@ -92,6 +101,7 @@ export const router = createBrowserRouter([
       { path: "agents/:name", element: <KeyedAgentPage /> },
       { path: "workspaces", element: <WorkspacesPage /> },
       { path: "workspaces/:kind", element: <WorkspacesPage /> },
+      { path: "widgets", element: <WidgetsPage /> },
       { path: "projects/:name", element: <KeyedProjectPage /> },
       { path: "logs", element: <AdminGuard><LogsPage /></AdminGuard> },
       { path: "changelog", element: <AdminGuard><ChangelogPage /></AdminGuard> },

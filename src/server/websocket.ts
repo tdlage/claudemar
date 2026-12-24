@@ -2,7 +2,7 @@ import type { Server as SocketServer, Socket } from "socket.io";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { executionManager, type ExecutionInfo } from "../execution-manager.js";
 import type { Effort, PermissionDecision } from "../runtime/types.js";
-import { commandQueue } from "../queue.js";
+import { commandQueue, type QueueItem } from "../queue.js";
 import { toQueueItemView } from "../queue-view.js";
 import { runProcessManager } from "../run-process-manager.js";
 import { resolveContext, hasProjectTab, type RequestContext } from "./middleware.js";
@@ -209,7 +209,7 @@ export function setupWebSocket(io: SocketServer): void {
   tokenManager.on("rotate", sweepInvalidSockets);
   tokenManager.on("grace:expired", sweepInvalidSockets);
 
-  const emitToExecutions = (event: string, info: ExecutionInfo, payload: unknown) => {
+  const emitToExecutions = (event: string, info: ExecutionInfo | QueueItem, payload: unknown) => {
     for (const [, s] of io.sockets.sockets) {
       if (canAccessExecution(s.data.ctx as RequestContext | undefined, info)) s.emit(event, payload);
     }
@@ -296,12 +296,12 @@ export function setupWebSocket(io: SocketServer): void {
     io.to(`exec:${id}`).emit("execution:question:answered", { id, info, toolUseId });
   });
 
-  commandQueue.on("queue:add", (item) => {
-    io.to("executions").emit("queue:add", { item: toQueueItemView(item) });
+  commandQueue.on("queue:add", (item: QueueItem) => {
+    emitToExecutions("queue:add", item, { item: toQueueItemView(item) });
   });
 
-  commandQueue.on("queue:remove", (item) => {
-    io.to("executions").emit("queue:remove", { item });
+  commandQueue.on("queue:remove", (item: QueueItem) => {
+    emitToExecutions("queue:remove", item, { item: toQueueItemView(item) });
   });
 
   const emitToRunConfig = (event: string, configId: string, payload: unknown) => {

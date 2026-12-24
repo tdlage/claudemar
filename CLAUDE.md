@@ -32,6 +32,7 @@ src/                   # Backend
   runtime/             # Runtime-agnostic session contract, base session, factory
   claude/              # Claude Agent SDK session/options/permissions; multi-account OAuth (accounts.ts: pool/dedicated, per-account CLAUDE_CONFIG_DIR)
   codex/               # Codex SDK session/options, local MCP host, ChatGPT device-auth
+  connector/           # Claude app connector for phone widgets: OAuth, per-user grants, MCP tools (route in server/routes/connector.ts)
   obscura/             # Headless browser: pinned release installer (data/tools) + per-session MCP stdio, PATH, stealth
   memory/              # Long-term memory (Qdrant + Voyage)
   processor.ts         # Message → execution orchestration

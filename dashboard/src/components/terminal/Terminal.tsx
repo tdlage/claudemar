@@ -27,6 +27,7 @@ import { getSlashCache, setSlashCache, slashCacheKey } from "../../lib/slashCach
 import { MdLinksBar } from "./MdLinksBar";
 import { PermissionPrompt, type PermissionRequest } from "./PermissionPrompt";
 import { SelectionSafeHtml } from "../shared/SelectionSafeHtml";
+import { VoiceInput } from "../shared/VoiceInput";
 import { EffortSelector } from "./EffortSelector";
 import { ConversationOverlayContext } from "./conversationOverlay";
 import { defaultEffortFor, effortLabel, normalizeEffortSelection, type Effort, type EffortSelection } from "./effortOptions";
@@ -48,6 +49,13 @@ const MODE_LABELS: Record<PermissionMode, string> = {
 };
 
 const MODE_ORDER: PermissionMode[] = ["default", "plan", "acceptEdits"];
+
+const MAX_COMPOSER_HEIGHT = 160;
+
+function fitComposer(field: HTMLTextAreaElement): void {
+  field.style.height = "auto";
+  field.style.height = `${Math.min(field.scrollHeight, MAX_COMPOSER_HEIGHT)}px`;
+}
 
 interface ThinkingBlock {
   id: number;
@@ -185,6 +193,7 @@ export function Terminal({ executionId, base, controls, configurationSummary, in
   const [uploadingFiles, setUploadingFiles] = useState(0);
   const [preparingImages, setPreparingImages] = useState(0);
   const [sending, setSending] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const pendingImagesRef = useRef(pendingImages);
   useEffect(() => { pendingImagesRef.current = pendingImages; }, [pendingImages]);
   const me = getMe();
@@ -523,7 +532,7 @@ export function Terminal({ executionId, base, controls, configurationSummary, in
   }, [activeRuntime, addToast]);
 
   const submit = useCallback(() => {
-    if (sending || sendingPrivate || assessing) return;
+    if (sending || sendingPrivate || assessing || voiceBusy) return;
     const visibleText = input.trim();
     if (uploadingFiles > 0 || preparingImages > 0) {
       addToast("error", "Aguarde o processamento dos anexos.");
@@ -630,7 +639,7 @@ export function Terminal({ executionId, base, controls, configurationSummary, in
     void recommendEffort(visibleText, target, manualEffort)
       .then((choice) => { if (choice) dispatch(choice.effort, choice.auto, choice.note); })
       .finally(() => setAssessing(false));
-  }, [sending, sendingPrivate, assessing, uploadingFiles, preparingImages, pendingFiles, setPendingFiles, confidentialFile, admin, skipIsolationInstruction, input, setInput, pendingImages, setPendingImages, live, executionId, queueMode, effort, automaticEffortOnly, base, complexityEnabled, activeRuntime, activeModel, recommendEffort, modelSelection.selected, modelSelection.supported, modelSelection.ready, modelSelection.saving, selectedOutsideSession, sessionRuntime, draftKey, draftCacheKey, imagesCacheKey, pendingFilesKey, addToast]);
+  }, [sending, sendingPrivate, assessing, voiceBusy, uploadingFiles, preparingImages, pendingFiles, setPendingFiles, confidentialFile, admin, skipIsolationInstruction, input, setInput, pendingImages, setPendingImages, live, executionId, queueMode, effort, automaticEffortOnly, base, complexityEnabled, activeRuntime, activeModel, recommendEffort, modelSelection.selected, modelSelection.supported, modelSelection.ready, modelSelection.saving, selectedOutsideSession, sessionRuntime, draftKey, draftCacheKey, imagesCacheKey, pendingFilesKey, addToast]);
 
   const handleInterrupt = useCallback(() => {
     if (!executionId) return;
@@ -732,6 +741,12 @@ export function Terminal({ executionId, base, controls, configurationSummary, in
     setSlashDismissed(false);
     slashInputRef.current?.focus();
   }, []);
+
+  const appendTranscription = useCallback((text: string) => {
+    setInput((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
+    requestAnimationFrame(() => { if (slashInputRef.current) fitComposer(slashInputRef.current); });
+  }, [setInput]);
+  const nothingToSend = !input.trim() && pendingImages.length === 0 && pendingFiles.length === 0 && !confidentialFile;
 
   const slashActive = input.startsWith("/") && !input.slice(1).includes(" ") && !slashDismissed;
   const slashMatches = slashActive
@@ -1052,8 +1067,7 @@ export function Terminal({ executionId, base, controls, configurationSummary, in
                 setInput(e.target.value);
                 setSlashIndex(0);
                 setSlashDismissed(false);
-                e.target.style.height = "auto";
-                e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+                fitComposer(e.target);
               }}
               onKeyDown={(e) => {
                 if (slashMatches.length > 0) {
@@ -1072,7 +1086,7 @@ export function Terminal({ executionId, base, controls, configurationSummary, in
               placeholder={mobile ? (live && queueMode ? "Na fila…" : "Mensagem…") : live ? (queueMode ? "Mensagem... (vai pra fila durante a execução)" : "Mensagem... (enviada na hora durante a execução)") : (startPlaceholder ?? "Mensagem... (Enter envia, / para comandos, cole ou arraste arquivos)")}
               rows={1}
               className="composer-input min-w-0 flex-1 bg-surface border border-border rounded-xl md:rounded-md px-3 py-2 md:py-1.5 text-base md:text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent resize-none overflow-y-auto"
-              style={{ maxHeight: 160 }}
+              style={{ maxHeight: MAX_COMPOSER_HEIGHT }}
             />
 
             <label
@@ -1094,16 +1108,19 @@ export function Terminal({ executionId, base, controls, configurationSummary, in
               />
             </label>
             {base && <ConfidentialAttachment key={base} base={base} attachment={confidentialFile} disabled={sendingPrivate} onChange={(file) => setPrivateFile(file ? { base, file } : null)} />}
-            <button
+            {(!mobile || voiceBusy || !input.trim()) && (
+              <VoiceInput key={draftKey} onTranscription={appendTranscription} onBusyChange={setVoiceBusy} disabled={assessing || sending} iconSize={mobile ? 20 : 14} />
+            )}
+            {(!mobile || (!voiceBusy && !nothingToSend)) && <button
               type="button"
               onClick={submit}
               aria-label="Enviar mensagem"
               title={assessing ? "Avaliando complexidade…" : sending ? "Enviando…" : undefined}
-              disabled={assessing || sending || sendingPrivate || uploadingFiles > 0 || preparingImages > 0 || (!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0 && !confidentialFile) || (modelSelection.supported && modelSelection.saving)}
+              disabled={assessing || sending || sendingPrivate || uploadingFiles > 0 || preparingImages > 0 || voiceBusy || nothingToSend || (modelSelection.supported && modelSelection.saving)}
               className="inline-flex items-center justify-center shrink-0 h-11 w-11 md:h-auto md:w-auto p-1.5 rounded-xl md:rounded-md bg-accent hover:bg-accent-hover text-white transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
               {assessing || sending ? <Loader2 size={mobile ? 20 : 14} className="animate-spin" /> : <Send size={mobile ? 20 : 14} />}
-            </button>
+            </button>}
             {live && (
               <button
                 type="button"

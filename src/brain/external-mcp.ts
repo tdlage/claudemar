@@ -1,13 +1,13 @@
-import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
+import express, { type ErrorRequestHandler, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { brainApiKeys, type BrainApiKeyInfo } from "./api-keys.js";
 import { incrMetric } from "./redis.js";
 import { ADMIN_BRAIN, adminBrain, userBrain, type BrainScope } from "./scope.js";
 import { describeTargets } from "./claudemar/pages.js";
 import { wikiFrontmatterSchema } from "./frontmatter.js";
+import { acceptsStatelessMcp, jsonRpcError, mcpBodyError, RequestGate, serveStatelessMcp } from "../server/mcp-http.js";
 import {
   CHANNELS,
   runBrainHistory,
@@ -203,32 +203,7 @@ function bearer(req: Request): string {
   return (header.startsWith("Bearer ") ? header.slice("Bearer ".length) : header).trim();
 }
 
-function jsonRpcError(res: Response, status: number, message: string, code = -32000): void {
-  res.status(status).json({ jsonrpc: "2.0", error: { code, message }, id: null });
-}
-
-interface KeyUsage {
-  running: number;
-  window: number[];
-}
-
-const usage = new Map<string, KeyUsage>();
-
-function acquire(keyId: string): boolean {
-  const now = Date.now();
-  const entry = usage.get(keyId) ?? { running: 0, window: [] };
-  entry.window = entry.window.filter((at) => now - at < 60_000);
-  if (entry.running >= MAX_CONCURRENT_PER_KEY || entry.window.length >= MAX_REQUESTS_PER_MINUTE_PER_KEY) return false;
-  entry.running += 1;
-  entry.window.push(now);
-  usage.set(keyId, entry);
-  return true;
-}
-
-function release(keyId: string): void {
-  const entry = usage.get(keyId);
-  if (entry) entry.running = Math.max(0, entry.running - 1);
-}
+const gate = new RequestGate(MAX_CONCURRENT_PER_KEY, MAX_REQUESTS_PER_MINUTE_PER_KEY);
 
 /** A chave decide o brain: a de um usuário removido não resolve para escopo nenhum e é recusada. */
 function scopeOfKey(owner: string): BrainScope | null {
@@ -244,74 +219,29 @@ function brainMcpAuth(req: Request, res: Response, next: NextFunction): void {
     return;
   }
   const key = authenticated.info;
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    jsonRpcError(res, 405, "use POST (servidor MCP sem estado)");
-    return;
-  }
-  if (!req.is("application/json")) {
-    jsonRpcError(res, 415, "Content-Type deve ser application/json");
-    return;
-  }
-  if (!acquire(key.id)) {
-    res.setHeader("Retry-After", "10");
-    jsonRpcError(res, 429, "limite de requisições desta chave atingido");
-    return;
-  }
-  res.on("close", () => release(key.id));
+  if (!acceptsStatelessMcp(req, res)) return;
+  if (!gate.admit(res, key.id, "limite de requisições desta chave atingido")) return;
   res.locals.brainApiKey = key;
   res.locals.brainScope = scope;
   next();
 }
 
-/** MCP sem estado: cada POST cria servidor e transporte próprios, como exige um cliente remoto como a API da xAI. */
 async function brainMcpHandler(req: Request, res: Response): Promise<void> {
   const key = res.locals.brainApiKey as BrainApiKeyInfo;
   const scope = res.locals.brainScope as BrainScope;
-  const body: unknown = req.body;
-  if (Array.isArray(body)) {
-    jsonRpcError(res, 400, "lotes JSON-RPC não são aceitos: envie uma mensagem por requisição", -32600);
-    return;
-  }
-  if (!body || typeof body !== "object") {
-    jsonRpcError(res, 400, "corpo JSON-RPC ausente", -32600);
-    return;
-  }
-  const server = createExternalBrainServer({
+  const served = await serveStatelessMcp(req, res, "brain:mcp", () => createExternalBrainServer({
     scope,
     key,
     ip: req.ip ?? "",
     userAgent: String(req.headers["user-agent"] ?? "").slice(0, 200),
-  });
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-  res.on("close", () => {
-    void transport.close();
-    void server.close();
-  });
-  try {
-    await server.connect(transport);
-    await transport.handleRequest(req, res, body);
-    await incrMetric(scope, "external_mcp_requests").catch(() => {});
-  } catch (err) {
-    console.error("[brain:mcp] requisição falhou:", err instanceof Error ? err.message : String(err));
-    if (!res.headersSent) jsonRpcError(res, 500, "erro interno do servidor MCP", -32603);
-  }
-}
-
-function brainMcpBodyError(err: unknown, _req: Request, res: Response, next: NextFunction): void {
-  if (res.headersSent) {
-    next(err);
-    return;
-  }
-  const status = (err as { status?: number }).status;
-  if (status === 413) jsonRpcError(res, 413, `requisição maior que o limite de ${BODY_LIMIT}`);
-  else jsonRpcError(res, 400, "JSON inválido", -32700);
+  }));
+  if (served) await incrMetric(scope, "external_mcp_requests").catch(() => {});
 }
 
 /** Cadeia completa: autentica antes de ler o corpo, e o corpo só é aceito já parseado como JSON dentro do limite. */
-export const brainMcpRoute: (RequestHandler | typeof brainMcpBodyError)[] = [
+export const brainMcpRoute: (RequestHandler | ErrorRequestHandler)[] = [
   brainMcpAuth,
   express.json({ limit: BODY_LIMIT, strict: true }),
   brainMcpHandler,
-  brainMcpBodyError,
+  mcpBodyError(BODY_LIMIT),
 ];

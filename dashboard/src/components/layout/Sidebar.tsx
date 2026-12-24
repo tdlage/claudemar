@@ -7,7 +7,7 @@ import {
   useContext,
 } from "react";
 import { NavLink, Link, useLocation } from "react-router-dom";
-import { LayoutDashboard, Crown, Brain, Bot, Folder, ScrollText, GitCommitHorizontal, Users, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ArrowUpRight, Star, KeyRound } from "lucide-react";
+import { LayoutDashboard, Crown, Brain, Bot, Folder, ScrollText, GitCommitHorizontal, Users, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ArrowUpRight, Star, KeyRound, Smartphone } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth, getMe } from "../../hooks/useAuth";
 import { SidebarGroups, type SidebarGroup } from "./SidebarGroups";
@@ -323,6 +323,10 @@ export function Sidebar() {
                 <BrainAlertBadge issues={brainIssues} />
               </>
             )}
+          </NavLink>
+          <NavLink to="/widgets" className={linkClass} title="Widgets no celular">
+            <Smartphone size={18} />
+            {expanded && "Widgets no celular"}
           </NavLink>
         </>
       ),

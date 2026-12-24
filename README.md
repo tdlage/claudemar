@@ -32,6 +32,7 @@ The selected model and provider profile determine the runtime. Configure provide
 - **Command palette** — Ctrl+K to quickly navigate anywhere
 - **Responsive layout** — collapsible sidebar, works on tablet
 - **Authentication** — rotating tokens, passkeys and access permissions
+- **Phone widgets** — one Claude app home-screen widget per agent or project, for admins and regular users
 
 ## Requirements
 
@@ -298,6 +299,14 @@ This removes repositories from the executor workspace; it does not add an operat
 ### Model selection across providers
 
 Settings configures provider profiles and account credentials. There is no global provider switch: the model selector in project, agent, and orchestrator terminals lists models grouped by every authenticated provider. Native Claude uses the Claude accounts below (or configured Anthropic credentials when no account exists), native Codex uses its ChatGPT login, and custom profiles require their configured token environment variable. The catalog includes the native model list and each profile's primary, secondary, and light models.
+
+### Phone widgets (Claude connector)
+
+`/widgets` connects a user's own Claude app to this server so Claude can build one home-screen widget per agent or project. The connector is a remote MCP server at `<PUBLIC_BASE_URL>/api/connector/mcp`; Claude reaches it from Anthropic's cloud, so `PUBLIC_BASE_URL` must be a public https address on the default port, and the proxy must forward `/.well-known/`, `/connect/` and `/api/connector/`. Widgets need a Claude Pro, Max or Ultra plan and refresh every 15 to 60 minutes or on tap; new requests open a chat in the Claude app, which forwards them with `send_request`; live progress opens in the dashboard, where the message field also accepts recorded audio (transcribed with `OPENAI_API_KEY`).
+
+Each user signs in to Claudemar and picks which agents and projects to share and whether Claude may only follow them (`list_targets`, `target_status`) or also act (`send_request`, `answer_question`). Nothing else of the dashboard is exposed. The user's access is checked again on every call, so removing it, revoking the connection or deleting the user takes effect immediately. Requests run as that user, and a widget never writes into or answers another person's execution, not even for the admin. Tools that need permission wait for approval in the dashboard unless the user turned on "Executar sem pedir aprovação" for that connection; without it, requests also stay out of a running execution that skips approvals. A connection requested as read-only can never be raised to act.
+
+Sign-in is OAuth 2.1 with PKCE and dynamic registration restricted to Claude's official callback. A connection lasts 90 days at most and also ends when the access token of whoever approved it changes (`DASHBOARD_TOKEN` for the admin). When an admin passkey is registered, approving a connection as admin requires it. Access tokens last one hour, refresh tokens rotate, only their hashes are stored, and they are not accepted by the dashboard API. Requests and answers sent by Claude are recorded for 90 days, and the latest ones are listed on the same page.
 
 ### Claude accounts
 

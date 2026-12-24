@@ -42,7 +42,7 @@ class PasskeyManager {
   constructor() {
     this.storePath = resolve(config.dataPath, "admin-passkeys.json");
     this.load();
-    setInterval(() => this.expireChallenges(), 60_000);
+    setInterval(() => this.expireChallenges(), 60_000).unref();
   }
 
   private load(): void {

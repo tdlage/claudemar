@@ -1,32 +1,28 @@
 import { validateIsolationInstruction } from "../isolation-instruction.js";
-import { latestModelActivity, modelFromActivity } from "../../activity-model.js";
 import { existsSync } from "node:fs";
-import type { Request, Response } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import { Router } from "express";
 import { executionManager } from "../../execution-manager.js";
-import { EFFORTS, type Effort, type MessageBlock } from "../../runtime/types.js";
-import { MessageBlocksError, parseImageBlocks, withText } from "../../runtime/message-blocks.js";
-import { canAccessExecution, canDriveExecution } from "../execution-access.js";
+import { MessageBlocksError } from "../../runtime/message-blocks.js";
+import { canAccessExecution, canDriveExecution, canRemoveQueueItem } from "../execution-access.js";
+import { ExecutionRequestError, requestExecution } from "../execution-request.js";
 import { ExecutionSendError, sendToExecution } from "../execution-send.js";
-import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+import { modelPreference } from "../model-preference.js";
+import { sessionBelongsToTarget } from "../session-access.js";
 import { getAgentPaths } from "../../agents/manager.js";
 import { config } from "../../config.js";
-import { loadOrchestratorSettings } from "../../orchestrator-settings.js";
 import { commandQueue } from "../../queue.js";
 import { toQueueItemView } from "../../queue-view.js";
-import { resolveRepoPath } from "../../repositories.js";
 import { safeProjectPath } from "../../session.js";
 import { sessionNamesManager } from "../../session-names-manager.js";
-import { loadHistory, loadSessionRefs } from "../../history.js";
+import { loadHistory, loadSessionRefs, loadTargetSessionIds, type TargetRef } from "../../history.js";
 import { filterExistingSessions, sessionFileExists } from "../../session-validator.js";
 import { inferRuntimeFromModel } from "../../models-discovery.js";
 import { refreshProviderCatalog } from "../../provider-catalog.js";
-import { resolveTargetModel, targetModelSettings, sessionModelSettings } from "../../target-model-settings.js";
+import { resolveTargetModel, targetModelSettings } from "../../target-model-settings.js";
 import { isJevConfigured } from "../../jev/client.js";
-import type { AgentRuntime } from "../../providers/llm.js";
-import { assessSessionComplexity, automaticEffort } from "../../jev/session-complexity.js";
-import { userInvocableSkill } from "../../agents/skills.js";
-import { planSkillCreation, SkillCreationError } from "../../agents/skill-creation.js";
+import { assessSessionComplexity } from "../../jev/session-complexity.js";
+import { SkillCreationError } from "../../agents/skill-creation.js";
 
 export const executionsRouter = Router();
 
@@ -56,22 +52,7 @@ executionsRouter.route("/model-preference")
     if (resolveAccessibleTarget(req, res, req.query.targetType, req.query.targetName)) next();
   })
   .get(async (req, res) => {
-    const models = await refreshProviderCatalog();
-    const type = String(req.query.targetType), name = String(req.query.targetName);
-    const history = await loadHistory(1, type, name);
-    const latest = latestModelActivity([
-      ...executionManager.getActiveExecutions(),
-      ...executionManager.getRecentExecutions(100).map((entry) => ({ ...entry, sessionId: entry.result?.sessionId })),
-      ...history,
-    ], type, name);
-    if (latest?.sessionId && !latest.modelSelection) {
-      latest.modelSelection = sessionModelSettings.get(latest.sessionId);
-    }
-    let fallbackRuntime = models[0]?.runtime ?? "claude";
-    if (!latest) {
-      try { fallbackRuntime = resolveTargetModel(type, name).profile.runtime; } catch {}
-    }
-    res.json({ model: modelFromActivity(latest, models, fallbackRuntime), activityId: latest?.id ?? null });
+    res.json(await modelPreference(String(req.query.targetType), String(req.query.targetName)));
   })
   .put(async (req, res) => {
     if (typeof req.body?.model !== "string" || !req.body.model) { res.status(400).json({ error: "Modelo obrigatório" }); return; }
@@ -119,168 +100,21 @@ executionsRouter.get("/", (req, res) => {
 });
 
 executionsRouter.post("/", validateIsolationInstruction, async (req, res) => {
-  if (executionManager.isDraining()) {
-    res.status(409).json({ error: "Serviço em reinício para atualização — tente novamente em instantes" });
-    return;
-  }
-  const { targetType, targetName, prompt, blocks, resumeSessionId, repoName, planMode, permissionMode, effort, effortAuto, agentName, forceQueue, skipSystemPrompt, skipIsolationInstruction, schedulerMode, model, skill, skillCreation } = req.body;
-
-  let imageBlocks: MessageBlock[];
   try {
-    imageBlocks = parseImageBlocks(blocks);
+    const outcome = await requestExecution(req.ctx!, req.body);
+    if (outcome.status === "queued") {
+      res.status(202).json({ queued: true, queueItem: { id: outcome.item.id, seqId: outcome.item.seqId } });
+      return;
+    }
+    res.status(201).json({ id: outcome.id });
   } catch (err) {
-    if (!(err instanceof MessageBlocksError)) throw err;
+    if (!(err instanceof ExecutionRequestError) && !(err instanceof MessageBlocksError) && !(err instanceof SkillCreationError)) throw err;
     res.status(err.status).json({ error: err.message });
-    return;
   }
-
-  if (typeof prompt !== "string" || !targetType || (!prompt.trim() && imageBlocks.length === 0)) {
-    res.status(400).json({ error: "prompt and targetType required" });
-    return;
-  }
-
-  if (req.ctx?.role === "user") {
-    if (targetType === "orchestrator") {
-      res.status(403).json({ error: "Forbidden" });
-      return;
-    }
-    if (targetType === "project" && !req.ctx.projects.includes(targetName)) {
-      res.status(403).json({ error: "Forbidden" });
-      return;
-    }
-    if (targetType === "agent" && !req.ctx.agents.includes(targetName)) {
-      res.status(403).json({ error: "Forbidden" });
-      return;
-    }
-  }
-
-  let cwd: string;
-  if (targetType === "agent") {
-    const paths = getAgentPaths(targetName);
-    if (!paths || !existsSync(paths.root)) {
-      res.status(404).json({ error: "Agent not found" });
-      return;
-    }
-    cwd = paths.root;
-  } else if (targetType === "project") {
-    const projectPath = safeProjectPath(targetName);
-    if (!projectPath || !existsSync(projectPath)) {
-      res.status(404).json({ error: "Project not found" });
-      return;
-    }
-    if (repoName) {
-      const repoPath = resolveRepoPath(projectPath, repoName);
-      if (!repoPath) {
-        res.status(404).json({ error: "Repository not found" });
-        return;
-      }
-      cwd = repoPath;
-    } else {
-      cwd = projectPath;
-    }
-  } else {
-    cwd = config.orchestratorPath;
-  }
-
-  let finalPrompt = prompt;
-
-  if (targetType === "orchestrator") {
-    const settings = loadOrchestratorSettings();
-    if (settings.prependPrompt) {
-      finalPrompt = `${settings.prependPrompt}\n\n${prompt}`;
-    }
-  }
-
-  const effectiveTargetName = targetName || "orchestrator";
-  const username = req.ctx?.role === "admin" ? "admin" : req.ctx?.name;
-  const userId = req.ctx?.role === "user" ? req.ctx.userId : undefined;
-  const validModes = ["default", "acceptEdits", "bypassPermissions", "plan"];
-  const requestedMode = typeof permissionMode === "string" && validModes.includes(permissionMode) ? (permissionMode as PermissionMode) : undefined;
-  let selectedModel: string;
-  let runtime: AgentRuntime;
-  try {
-    if (model !== undefined && (typeof model !== "string" || !model)) throw new Error("Modelo inválido");
-    await refreshProviderCatalog();
-    const resolved = resolveTargetModel(targetType, effectiveTargetName, model);
-    selectedModel = resolved.selection;
-    runtime = resolved.profile.runtime;
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) }); return;
-  }
-  if (skill !== undefined) {
-    if (targetType !== "agent" || typeof skill !== "string" || !userInvocableSkill(effectiveTargetName, skill)) {
-      res.status(400).json({ error: "Skill indisponível para este agente" }); return;
-    }
-    finalPrompt = `${runtime === "codex" ? "$" : "/"}${skill} ${finalPrompt}`;
-  }
-  let plugins: string[] | undefined;
-  if (skillCreation !== undefined) {
-    const sourceSessionId = (skillCreation as { sourceSessionId?: unknown } | null)?.sourceSessionId;
-    if (targetType !== "agent" || skill !== undefined || !skillCreation || typeof skillCreation !== "object" || (sourceSessionId !== undefined && typeof sourceSessionId !== "string")) {
-      res.status(400).json({ error: "Pedido de criação de skill inválido" }); return;
-    }
-    if (executionManager.isSessionBusy(targetType, effectiveTargetName, username)) {
-      res.status(409).json({ error: "Este agente está com uma execução sua em andamento. Aguarde terminar ou interrompa antes de criar uma skill." }); return;
-    }
-    try {
-      const plan = await planSkillCreation({ agentName: effectiveTargetName, agentRoot: cwd, runtime, request: prompt, sourceSessionId });
-      finalPrompt = plan.prompt;
-      plugins = plan.plugins;
-    } catch (err) {
-      if (!(err instanceof SkillCreationError)) throw err;
-      res.status(err.status).json({ error: err.message }); return;
-    }
-  }
-  const execBlocks = imageBlocks.length > 0 ? withText(imageBlocks, finalPrompt) : undefined;
-  const automatic = req.ctx?.role === "user";
-  const resolvedEffort = req.ctx?.role === "user"
-    ? await automaticEffort(prompt, runtime, { targetType, targetName: effectiveTargetName, username: req.ctx.name })
-    : typeof effort === "string" && EFFORTS.includes(effort as Effort) ? (effort as Effort) : undefined;
-  const resolvedEffortAuto = resolvedEffort !== undefined && (automatic || effortAuto === true);
-  const queuePayload = {
-    targetType,
-    targetName: effectiveTargetName,
-    prompt: finalPrompt,
-    source: "web" as const,
-    cwd,
-    resumeSessionId: skillCreation ? null : resumeSessionId,
-    planMode,
-    permissionMode: requestedMode,
-    agentName,
-    username,
-    userId,
-    skipSystemPrompt: skipSystemPrompt || false,
-    skipIsolationInstruction: skipIsolationInstruction === true,
-    effort: resolvedEffort,
-    effortAuto: resolvedEffortAuto,
-    model: selectedModel,
-  };
-
-  const targetActive = executionManager.isTargetActive(targetType, effectiveTargetName);
-  const hasQueuedItems = commandQueue.getByTarget(targetType, effectiveTargetName).length > 0;
-
-  if (forceQueue && !skillCreation && (targetActive || hasQueuedItems)) {
-    const item = await commandQueue.enqueue({ ...queuePayload, imageBlocks });
-    res.status(202).json({ queued: true, queueItem: { id: item.id, seqId: item.seqId } });
-    return;
-  }
-
-  // A criação de skill sempre abre uma sessão nova: o skill-creator só é carregado quando a sessão nasce.
-  if (skillCreation) executionManager.clearSessionId(targetType, effectiveTargetName, username ?? "admin");
-
-  const id = executionManager.startExecution({
-    ...queuePayload,
-    rawPrompt: prompt,
-    blocks: execBlocks,
-    plugins,
-    schedulerMode: targetType === "agent" && Boolean(schedulerMode),
-  });
-
-  res.status(201).json({ id });
 });
 
-executionsRouter.get("/queue", (_req, res) => {
-  res.json(commandQueue.getAll().map(toQueueItemView));
+executionsRouter.get("/queue", (req, res) => {
+  res.json(commandQueue.getAll().filter((item) => canAccessExecution(req.ctx, item)).map(toQueueItemView));
 });
 
 executionsRouter.delete("/queue/:seqId", async (req, res) => {
@@ -290,13 +124,18 @@ executionsRouter.delete("/queue/:seqId", async (req, res) => {
     return;
   }
 
-  const removed = await commandQueue.remove(seqId);
-  if (!removed) {
+  const item = commandQueue.getAll().find((entry) => entry.seqId === seqId);
+  if (!item || !canAccessExecution(req.ctx, item)) {
     res.status(404).json({ error: "Queue item not found" });
     return;
   }
+  if (!canRemoveQueueItem(req.ctx, item)) {
+    res.status(403).json({ error: "Este pedido é de outro usuário." });
+    return;
+  }
 
-  res.json({ removed: true, item: removed });
+  await commandQueue.remove(seqId);
+  res.json({ removed: true });
 });
 
 executionsRouter.get("/target-status", (req, res) => {
@@ -345,13 +184,33 @@ executionsRouter.get("/history/:targetType/:targetName", async (req, res) => {
   res.json(entries);
 });
 
-executionsRouter.get("/session-names", (_req, res) => {
-  res.json(sessionNamesManager.getAllNames());
+executionsRouter.get("/session-names", async (req, res) => {
+  if (req.ctx?.role !== "user") {
+    res.json(sessionNamesManager.getAllNames());
+    return;
+  }
+  res.json(sessionNamesManager.getNames([...await loadTargetSessionIds(ownTargets(req.ctx))]));
 });
+
+function ownTargets(ctx: { agents: string[]; projects: string[] }): TargetRef[] {
+  return [...ctx.agents.map((name) => ({ type: "agent", name })), ...ctx.projects.map((name) => ({ type: "project", name }))];
+}
+
+const requireSessionTarget: RequestHandler = (req, res, next) => {
+  if (resolveAccessibleTarget(req, res, req.params.targetType, req.params.targetName)) next();
+};
+
+async function requireOwnSession(req: Request, res: Response, target: TargetRef, sessionId: string): Promise<boolean> {
+  if (await sessionBelongsToTarget(target, reqUsername(req), sessionId)) return true;
+  res.status(404).json({ error: "Sessão não encontrada" });
+  return false;
+}
 
 function reqUsername(req: Request): string {
   return req.ctx?.role === "admin" ? "admin" : (req.ctx as { name: string })?.name ?? "admin";
 }
+
+executionsRouter.use("/session/:targetType/:targetName", requireSessionTarget);
 
 executionsRouter.get("/session/:targetType/:targetName", async (req, res) => {
   const { targetType, targetName } = req.params;
@@ -386,13 +245,14 @@ executionsRouter.get("/session/:targetType/:targetName", async (req, res) => {
   res.json({ sessionId, history, names, models, runtimes });
 });
 
-executionsRouter.put("/session/:targetType/:targetName", (req, res) => {
+executionsRouter.put("/session/:targetType/:targetName", async (req, res) => {
   const { targetType, targetName } = req.params;
   const { sessionId } = req.body;
   if (!sessionId || typeof sessionId !== "string") {
     res.status(400).json({ error: "sessionId required" });
     return;
   }
+  if (!(await requireOwnSession(req, res, { type: targetType, name: targetName }, sessionId))) return;
   executionManager.setActiveSessionId(targetType, targetName, reqUsername(req), sessionId);
   res.json({ ok: true });
 });
@@ -409,6 +269,15 @@ executionsRouter.delete("/session-entry/:sessionId", async (req, res) => {
     res.status(400).json({ error: "sessionId required" });
     return;
   }
+  if (req.ctx?.role === "user") {
+    const targets = ownTargets(req.ctx);
+    const username = reqUsername(req);
+    const known = targets.some(({ type, name }) => executionManager.hasSession(type, name, username, sessionId)) || (await loadTargetSessionIds(targets)).has(sessionId);
+    if (!known) {
+      res.status(404).json({ error: "Sessão não encontrada" });
+      return;
+    }
+  }
   await sessionNamesManager.deleteName(sessionId);
   res.json({ ok: true });
 });
@@ -423,6 +292,7 @@ executionsRouter.patch("/session/:targetType/:targetName/rename", async (req, re
     res.status(400).json({ error: "name required" });
     return;
   }
+  if (!(await requireOwnSession(req, res, { type: req.params.targetType, name: req.params.targetName }, sessionId))) return;
   await sessionNamesManager.setName(sessionId, name.trim());
   res.json({ ok: true });
 });
@@ -448,9 +318,9 @@ executionsRouter.post("/:id/messages", async (req, res) => {
 
 executionsRouter.post("/:id/stop", (req, res) => {
   const { id } = req.params;
-  const cancelled = executionManager.cancelExecution(id);
+  const info = executionManager.getExecution(id) ?? executionManager.getAllPendingQuestions().find((pending) => pending.execId === id)?.info;
 
-  if (!cancelled) {
+  if (!canAccessExecution(req.ctx, info) || !executionManager.cancelExecution(id)) {
     res.status(404).json({ error: "Execution not found or already completed" });
     return;
   }

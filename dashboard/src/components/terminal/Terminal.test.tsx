@@ -37,6 +37,32 @@ it("keeps a mobile draft while changing options and sends only with the send but
   expect(start).toHaveBeenCalledWith("Primeira linha\nSegunda linha", [], expect.any(Object));
 });
 
+it("does not send with Enter while audio is being recorded", async () => {
+  const release = vi.fn();
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop: release }] }) } });
+  vi.stubGlobal("MediaRecorder", class {
+    static isTypeSupported = () => true;
+    mimeType = "audio/webm";
+    state = "inactive";
+    onstop = () => {};
+    start() { this.state = "recording"; }
+    stop() { this.state = "inactive"; this.onstop(); }
+  });
+  const start = vi.fn();
+  render(<Terminal base="voz" executionId={null} onStart={start} />);
+  const field = screen.getByRole("textbox", { name: "Mensagem" });
+  fireEvent.change(field, { target: { value: "Pela metade" } });
+  fireEvent.click(screen.getByRole("button", { name: "Gravar áudio" }));
+  const discard = await screen.findByRole("button", { name: "Descartar gravação" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.click(discard);
+  await screen.findByRole("button", { name: "Gravar áudio" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(start).toHaveBeenCalledWith("Pela metade", [], expect.any(Object));
+  vi.unstubAllGlobals();
+});
+
 it("switches suggestions when runtime or project changes", () => {
   setSlashCache("a", "claude", ["cost"]);
   setSlashCache("b", "claude", ["review"]);

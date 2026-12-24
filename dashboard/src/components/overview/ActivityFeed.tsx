@@ -6,6 +6,7 @@ import { api } from "../../lib/api";
 import { renderOutputHtml } from "../../lib/ansi";
 import { MarkdownViewerModal } from "../shared/MarkdownViewerModal";
 import { SelectionSafeHtml } from "../shared/SelectionSafeHtml";
+import { getMe } from "../../hooks/useAuth";
 import { formatActivityTime, formatExecutionDateTime } from "../../lib/format";
 import type { AgentRuntime, Effort, ExecutionInfo, QueueItem } from "../../lib/types";
 import { inferRuntime, resolveRuntime, runtimeLabel } from "../../lib/runtime";
@@ -44,6 +45,11 @@ function RuntimeBadge({ runtime, model, effort, effortAuto }: RuntimeBadgeProps)
       <Badge variant={runtime === "codex" ? "info" : "accent"}>{runtimeLabel(runtime)}</Badge>
     </span>
   );
+}
+
+function canRemove(item: QueueItem): boolean {
+  const me = getMe();
+  return me?.role !== "user" || item.userId === me.id;
 }
 
 export function ActivityFeed({ executions, queue = [], expandedId, onToggle, sessionNames = {}, sessionIds = [], sessionRuntimes = {}, sessionModels = {}, sessionFilter = "__all", onSessionFilterChange, historyLimit = 20, onHistoryLimitChange, searchQuery = "", onSearchChange }: ActivityFeedProps) {
@@ -152,15 +158,17 @@ export function ActivityFeed({ executions, queue = [], expandedId, onToggle, ses
           <span className="text-xs text-text-muted text-right">
             {formatActivityTime(item.enqueuedAt)}
           </span>
-          <button
-            onClick={() => {
-              api.delete(`/executions/queue/${item.seqId}`).catch(() => {});
-            }}
-            className="p-1 rounded text-text-muted hover:text-danger hover:bg-danger/15 transition-colors shrink-0"
-            title="Remove from queue"
-          >
-            <X size={12} />
-          </button>
+          {canRemove(item) && (
+            <button
+              onClick={() => {
+                api.delete(`/executions/queue/${item.seqId}`).catch(() => {});
+              }}
+              className="p-1 rounded text-text-muted hover:text-danger hover:bg-danger/15 transition-colors shrink-0"
+              title="Remove from queue"
+            >
+              <X size={12} />
+            </button>
+          )}
         </div>
       ))}
       {sorted.map((exec) => {

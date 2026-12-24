@@ -8,6 +8,9 @@ import { deleteUserBrain } from "../../brain/index.js";
 import type { DriveTarget } from "../../google-drive/store.js";
 import { claudeAccounts } from "../../claude/accounts.js";
 import { executionManager } from "../../execution-manager.js";
+import { accessibleTargets } from "../../connector/access.js";
+import { connectorStore } from "../../connector/store.js";
+import { contextOfOwner } from "../middleware.js";
 
 export const usersRouter = Router();
 
@@ -62,6 +65,7 @@ usersRouter.put("/:id", async (req, res) => {
   }
   if (req.body?.agents !== undefined || req.body?.projects !== undefined || req.body?.projectTabs !== undefined) {
     await pruneDriveOwnerTargets(updated.id, driveTargetsOf(updated));
+    await connectorStore.keepOwnerTargets(updated.id, accessibleTargets(contextOfOwner(updated.id)!));
   }
   if (req.body?.agents !== undefined) await pruneIntegrationOwnerAgents(updated.id, updated.agents);
   res.json(updated);
@@ -77,6 +81,7 @@ usersRouter.delete("/:id", async (req, res) => {
   await purgeIntegrationOwner(req.params.id);
   await purgeOwnerFavorites(req.params.id);
   await purgeGameProgress(req.params.id);
+  await connectorStore.purgeOwner(req.params.id);
   const personal = claudeAccounts.personalOf(req.params.id);
   if (personal) {
     claudeAccounts.remove(personal.id, true);

@@ -20,6 +20,7 @@ import { purgeTargetDriveFolders } from "./google-drive/service.js";
 import { purgeAgentIntegrations } from "./integrations/service.js";
 import { purgeAgentFavorites } from "./agents/favorites.js";
 import { claudeAccounts } from "./claude/accounts.js";
+import { connectorStore } from "./connector/store.js";
 
 async function purgeBrainTarget(target: { kind: "project" | "agent"; name: string }): Promise<void> {
   await purgeTargetEverywhere(target).catch((err) => {
@@ -71,6 +72,7 @@ export async function purgeProjectData(projectName: string): Promise<void> {
   await purgeProjectSecrets(projectName);
   await purgePromptAttachments("project", projectName);
   await purgeTargetDriveFolders({ type: "project", name: projectName });
+  await connectorStore.purgeTarget({ type: "project", name: projectName });
 
   await rm(hiddenReposPath(resolve(config.projectsPath, projectName)), { recursive: true, force: true });
   targetModelSettings.set("project", projectName);
@@ -92,6 +94,7 @@ export async function purgeAgentData(agentName: string): Promise<void> {
   await purgeTargetDriveFolders({ type: "agent", name: agentName });
   await purgeAgentIntegrations(agentName);
   await purgeAgentFavorites(agentName);
+  await connectorStore.purgeTarget({ type: "agent", name: agentName });
   for (const cfg of runProcessManager.getAllConfigs()) {
     if (cfg.agentName === agentName) {
       runProcessManager.stopProcess(cfg.id);

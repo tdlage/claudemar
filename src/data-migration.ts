@@ -245,6 +245,64 @@ const TABLE_DEFINITIONS: string[] = [
     INDEX idx_agent (agent_name)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS connector_clients (
+    client_id CHAR(36) PRIMARY KEY,
+    client_name VARCHAR(120) NOT NULL,
+    redirect_uris JSON NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    last_granted_at DATETIME(3) DEFAULT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS connector_grants (
+    id CHAR(36) PRIMARY KEY,
+    owner_id VARCHAR(64) NOT NULL,
+    client_id CHAR(36) NOT NULL,
+    may_act TINYINT(1) NOT NULL DEFAULT 0,
+    can_act TINYINT(1) NOT NULL DEFAULT 0,
+    auto_approve TINYINT(1) NOT NULL DEFAULT 0,
+    owner_credential CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    expires_at BIGINT UNSIGNED NOT NULL,
+    last_used_at DATETIME(3) DEFAULT NULL,
+    UNIQUE KEY uk_owner_client (owner_id, client_id),
+    CONSTRAINT fk_cg_client FOREIGN KEY (client_id) REFERENCES connector_clients(client_id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS connector_grant_targets (
+    grant_id CHAR(36) NOT NULL,
+    target_type VARCHAR(16) NOT NULL,
+    target_name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    PRIMARY KEY (grant_id, target_type, target_name),
+    INDEX idx_target (target_type, target_name),
+    CONSTRAINT fk_cgt_grant FOREIGN KEY (grant_id) REFERENCES connector_grants(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS connector_tokens (
+    token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    grant_id CHAR(36) NOT NULL,
+    kind VARCHAR(8) NOT NULL,
+    expires_at BIGINT UNSIGNED NOT NULL,
+    rotated_at BIGINT UNSIGNED DEFAULT NULL,
+    successor_seed CHAR(43) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+    INDEX idx_expires (expires_at),
+    INDEX idx_grant_kind (grant_id, kind, expires_at),
+    CONSTRAINT fk_ct_grant FOREIGN KEY (grant_id) REFERENCES connector_grants(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS connector_actions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    owner_id VARCHAR(64) NOT NULL,
+    tool VARCHAR(32) NOT NULL,
+    target_type VARCHAR(16) NOT NULL,
+    target_name VARCHAR(255) NOT NULL,
+    summary VARCHAR(200) NOT NULL,
+    ip VARCHAR(64) NOT NULL,
+    ok TINYINT(1) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    INDEX idx_owner (owner_id, id),
+    INDEX idx_created (created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS game_progress (
     owner_id VARCHAR(64) NOT NULL PRIMARY KEY,
     level INT UNSIGNED NOT NULL,

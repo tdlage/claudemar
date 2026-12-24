@@ -21,6 +21,7 @@ import {
   getPasskeyStatus,
 } from "../lib/passkey";
 import { useMobileViewport } from "../hooks/useMobile";
+import { requestedReturnPath } from "../lib/returnPath";
 
 export function LoginPage() {
   useMobileViewport();
@@ -38,7 +39,7 @@ export function LoginPage() {
         .then((s) => setPasskeyEnabled(s.enabled))
         .catch(() => setPasskeyEnabled(false));
   }, []);
-  if (isAuthenticated) return <Navigate to="/" replace />;
+  if (isAuthenticated) return <Navigate to={requestedReturnPath() ?? "/"} replace />;
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!token.trim() || submitting.current) return;

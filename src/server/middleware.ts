@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import { tokenManager } from "./token-manager.js";
-import { usersManager, DEFAULT_PROJECT_TABS, type ProjectTabKey } from "../users-manager.js";
+import { usersManager, DEFAULT_PROJECT_TABS, type ProjectTabKey, type User } from "../users-manager.js";
 
 export type RequestContext =
   | { role: "admin" }
@@ -26,13 +26,26 @@ declare global {
   }
 }
 
+function userContext(user: User): RequestContext {
+  return { role: "user", userId: user.id, name: user.name, projects: user.projects, agents: user.agents, projectTabs: user.projectTabs };
+}
+
 export function resolveContext(token: string): RequestContext | null {
   if (tokenManager.validate(token)) return { role: "admin" };
   const user = token ? usersManager.findByToken(token) : null;
-  if (user) {
-    return { role: "user", userId: user.id, name: user.name, projects: user.projects, agents: user.agents, projectTabs: user.projectTabs };
-  }
-  return null;
+  return user ? userContext(user) : null;
+}
+
+const ADMIN_OWNER_ID = "admin";
+
+export function ownerIdOf(ctx: RequestContext): string {
+  return ctx.role === "admin" ? ADMIN_OWNER_ID : ctx.userId;
+}
+
+export function contextOfOwner(ownerId: string): RequestContext | null {
+  if (ownerId === ADMIN_OWNER_ID) return { role: "admin" };
+  const user = usersManager.get(ownerId);
+  return user ? userContext(user) : null;
 }
 
 export function authMiddleware(req: Request, res: Response, next: NextFunction): void {

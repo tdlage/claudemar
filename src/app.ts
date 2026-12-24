@@ -7,7 +7,7 @@ import { bot } from "./bot.js";
 import { executionManager, type ExecutionInfo } from "./execution-manager.js";
 import { commandQueue } from "./queue.js";
 import { runProcessManager } from "./run-process-manager.js";
-import { processQueueItem } from "./processor.js";
+import { drainAllQueues, drainTargetQueue } from "./queue-drain.js";
 import { createDashboardServer } from "./server/index.js";
 import { stopFileWatcher } from "./server/file-watcher.js";
 import { tokenManager } from "./server/token-manager.js";
@@ -33,6 +33,7 @@ import { driveSync } from "./google-drive/sync.js";
 import { integrationStore } from "./integrations/store.js";
 import { startIntegrationKeepalive } from "./integrations/service.js";
 import { obscuraInstaller } from "./obscura/installer.js";
+import { connectorStore } from "./connector/store.js";
 import { closePool } from "./database.js";
 
 const EXTERNAL_SIGNAL_ALERT_INTERVAL_MS = 10 * 60 * 1000;
@@ -93,6 +94,10 @@ const sweepPromptAttachments = () => sweepExpiredPromptAttachments()
   .catch((err) => console.error("[attachments] limpeza falhou:", err instanceof Error ? err.message : String(err)));
 void sweepPromptAttachments();
 setInterval(() => { void sweepPromptAttachments(); }, 6 * 60 * 60 * 1000).unref();
+const pruneConnector = () => connectorStore.prune()
+  .catch((err) => console.error("[connector] limpeza falhou:", err instanceof Error ? err.message : String(err)));
+void pruneConnector();
+setInterval(() => { void pruneConnector(); }, 6 * 60 * 60 * 1000).unref();
 await ensureMemoryReady().catch((err) => {
   console.error("[memory] Initialization failed:", err instanceof Error ? err.message : String(err));
 });
@@ -103,21 +108,7 @@ obscuraInstaller.on("installed", () => executionManager.invalidateLlmSessions())
 void obscuraInstaller.ensureInstalled();
 let shuttingDown = false;
 
-async function drainQueue(_id: string, info: ExecutionInfo) {
-  if (shuttingDown) return;
-  try {
-    // Restart pendente: a fila fica retida (persistida) até o serviço voltar.
-    if (executionManager.isDraining()) return;
-    const key = commandQueue.targetKey(info.targetType, info.targetName);
-    if (executionManager.isTargetActive(info.targetType, info.targetName)) return;
-    const next = await commandQueue.dequeue(key);
-    if (!next) return;
-    commandQueue.emit("queue:processing", next);
-    processQueueItem(next);
-  } catch (err) {
-    console.error("[drainQueue] Failed:", err);
-  }
-}
+const drainQueue = (_id: string, info: ExecutionInfo) => { void drainTargetQueue(info.targetType, info.targetName); };
 
 executionManager.on("complete", drainQueue);
 executionManager.on("error", drainQueue);
@@ -136,6 +127,7 @@ const httpServer = createDashboardServer();
 httpServer.listen(config.dashboardPort, "0.0.0.0", () => {
   console.log(`Dashboard running on http://0.0.0.0:${config.dashboardPort} (use /token in Telegram)`);
 });
+void drainAllQueues();
 
 console.log("Claudemar starting...");
 bot.start().catch((err) => {

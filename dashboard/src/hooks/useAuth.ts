@@ -1,6 +1,7 @@
 import { useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
+import { loginPath, requestedReturnPath } from "../lib/returnPath";
 import { disconnectSocket, reconnectSocket } from "../lib/socket";
 import { DEFAULT_PROJECT_TABS, type MeResponse, type ProjectTabKey } from "../lib/types";
 
@@ -45,6 +46,7 @@ export function useAuth() {
   const navigate = useNavigate();
 
   const login = useCallback(async (newToken: string) => {
+    const returnPath = requestedReturnPath();
     localStorage.setItem("dashboard_token", newToken);
     setTokenState(newToken);
     reconnectSocket();
@@ -56,7 +58,7 @@ export function useAuth() {
       if (res.ok) {
         const me: MeResponse = await res.json();
         localStorage.setItem("dashboard_me", JSON.stringify(me));
-        if (me.role === "user") {
+        if (me.role === "user" && !returnPath) {
           const first = me.projects[0] || me.agents[0];
           if (first) {
             const prefix = me.projects[0] ? "projects" : "agents";
@@ -71,16 +73,19 @@ export function useAuth() {
       // fallback to admin behavior
     }
 
-    navigate("/");
+    navigate(returnPath ?? "/", { replace: true });
   }, [navigate]);
 
-  const logout = useCallback(() => {
+  const endSession = useCallback((destination: string) => {
     localStorage.removeItem("dashboard_token");
     localStorage.removeItem("dashboard_me");
     disconnectSocket();
     setTokenState("");
-    navigate("/login");
+    navigate(destination);
   }, [navigate]);
 
-  return { token, isAuthenticated: !!token, login, logout };
+  const logout = useCallback(() => endSession("/login"), [endSession]);
+  const switchAccount = useCallback(() => endSession(loginPath(window.location)), [endSession]);
+
+  return { token, isAuthenticated: !!token, login, logout, switchAccount };
 }

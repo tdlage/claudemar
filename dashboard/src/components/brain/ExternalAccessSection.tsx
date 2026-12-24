@@ -1,31 +1,15 @@
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Check, Copy, KeyRound, Trash2 } from "lucide-react";
+import { KeyRound, Trash2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { Button } from "../shared/Button";
+import { CopyButton } from "../shared/CopyButton";
 import { useToast } from "../shared/Toast";
 import { useBrainData } from "../../hooks/useBrain";
 import type { BrainApiKey, BrainApiKeysResponse, BrainMcpAuditEntry } from "../../lib/types";
 
 const inputClass =
   "flex-1 bg-bg border border-border rounded-md px-3 py-1.5 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent";
-
-function CopyButton({ value, title }: { value: string; title: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      title={title}
-      onClick={() => {
-        navigator.clipboard.writeText(value);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      }}
-      className="p-1.5 rounded text-text-muted hover:bg-accent/10 transition-colors shrink-0"
-    >
-      {copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}
-    </button>
-  );
-}
 
 export function ExternalAccessSection() {
   const { addToast } = useToast();
